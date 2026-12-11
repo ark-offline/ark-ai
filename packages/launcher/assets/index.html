@@ -869,6 +869,26 @@
       gap: 0.5rem;
     }
 
+    .tab-btn.hidden,
+    .badge.hidden {
+      display: none;
+    }
+
+    .kiwix-frame {
+      flex: 1;
+      width: 100%;
+      min-height: 460px;
+      border: none;
+      background: #ffffff;
+    }
+
+    a.btn-link-secondary {
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
     @media (max-width: 768px) {
       body {
         overflow-x: hidden;
@@ -1044,6 +1064,7 @@
       <div class="status-badges">
         <button id="lan-qr-btn" class="btn-lan" type="button">Modo LAN / QR</button>
         <button id="refresh-btn" class="btn-secondary" type="button">Actualizar estado</button>
+        <span id="kiwix-badge" class="badge running hidden">KIWIX · ZIM</span>
         <span id="rag-badge" class="badge">Biblioteca: verificando...</span>
         <span id="engine-badge" class="badge">Motor LLM: verificando...</span>
       </div>
@@ -1123,6 +1144,9 @@
       </button>
       <button id="tab-btn-chat" class="tab-btn" type="button" role="tab" aria-selected="false">
         2 · Chat con Biblioteca (RAG)
+      </button>
+      <button id="tab-btn-kiwix" class="tab-btn hidden" type="button" role="tab" aria-selected="false">
+        3 · Enciclopedia Offline (Kiwix)
       </button>
     </nav>
 
@@ -1206,6 +1230,18 @@
         </div>
       </form>
     </section>
+
+    <!-- Pestaña 3: Enciclopedia Offline Kiwix (.zim) -->
+    <section id="pane-kiwix" class="workspace-pane" role="tabpanel">
+      <div class="pane-toolbar">
+        <span id="kiwix-files-label">Enciclopedias ZIM locales servidas vía proxy aislado (/api/kiwix/).</span>
+        <div class="toolbar-actions">
+          <button id="kiwix-reload-btn" class="btn-secondary" type="button">Recargar visor</button>
+          <a href="/api/kiwix/" target="_blank" rel="noopener" class="btn-secondary btn-link-secondary">Abrir en nueva pestaña</a>
+        </div>
+      </div>
+      <iframe id="kiwix-iframe" class="kiwix-frame" title="Enciclopedia Offline Kiwix"></iframe>
+    </section>
   </main>
 
   <!-- Modal de Acceso LAN y Código QR SVG 100 % Offline -->
@@ -1265,8 +1301,14 @@
 
       const tabBtnSearch = document.getElementById('tab-btn-search');
       const tabBtnChat = document.getElementById('tab-btn-chat');
+      const tabBtnKiwix = document.getElementById('tab-btn-kiwix');
       const paneSearch = document.getElementById('pane-search');
       const paneChat = document.getElementById('pane-chat');
+      const paneKiwix = document.getElementById('pane-kiwix');
+      const kiwixIframeEl = document.getElementById('kiwix-iframe');
+      const kiwixFilesLabelEl = document.getElementById('kiwix-files-label');
+      const kiwixReloadBtn = document.getElementById('kiwix-reload-btn');
+      let kiwixFrameLoaded = false;
 
       const teleTpsEl = document.getElementById('tele-tps');
       const teleTtftEl = document.getElementById('tele-ttft');
@@ -1295,6 +1337,7 @@
 
       const engineBadgeEl = document.getElementById('engine-badge');
       const ragBadgeEl = document.getElementById('rag-badge');
+      const kiwixBadgeEl = document.getElementById('kiwix-badge');
       const alertEl = document.getElementById('status-alert');
       const brandSubTextEl = document.getElementById('brand-sub-text');
 
@@ -1431,17 +1474,51 @@
 
       function switchTab(mode) {
         const isSearch = mode === 'search';
+        const isChat = mode === 'chat';
+        const isKiwix = mode === 'kiwix';
+
         tabBtnSearch.classList.toggle('active', isSearch);
         tabBtnSearch.setAttribute('aria-selected', String(isSearch));
-        tabBtnChat.classList.toggle('active', !isSearch);
-        tabBtnChat.setAttribute('aria-selected', String(!isSearch));
+        tabBtnChat.classList.toggle('active', isChat);
+        tabBtnChat.setAttribute('aria-selected', String(isChat));
+        tabBtnKiwix.classList.toggle('active', isKiwix);
+        tabBtnKiwix.setAttribute('aria-selected', String(isKiwix));
 
         paneSearch.classList.toggle('active', isSearch);
-        paneChat.classList.toggle('active', !isSearch);
+        paneChat.classList.toggle('active', isChat);
+        paneKiwix.classList.toggle('active', isKiwix);
+
+        if (isKiwix && !kiwixFrameLoaded) {
+          kiwixIframeEl.src = '/api/kiwix/';
+          kiwixFrameLoaded = true;
+        }
       }
 
       tabBtnSearch.addEventListener('click', function () { switchTab('search'); });
       tabBtnChat.addEventListener('click', function () { switchTab('chat'); });
+      tabBtnKiwix.addEventListener('click', function () { switchTab('kiwix'); });
+      kiwixReloadBtn.addEventListener('click', function () {
+        kiwixIframeEl.src = '/api/kiwix/';
+        kiwixFrameLoaded = true;
+      });
+
+      function renderKiwixState(kiwixStatus) {
+        if (kiwixStatus && kiwixStatus.Ready) {
+          const count = kiwixStatus.Ready.zim_count || 0;
+          const files = Array.isArray(kiwixStatus.Ready.files) ? kiwixStatus.Ready.files : [];
+          kiwixBadgeEl.textContent = 'KIWIX · ' + count + ' ZIM';
+          kiwixBadgeEl.classList.remove('hidden');
+          tabBtnKiwix.classList.remove('hidden');
+          kiwixFilesLabelEl.textContent =
+            'Enciclopedias ZIM activas (' + count + '): ' + (files.join(', ') || 'disponibles en /api/kiwix/');
+        } else {
+          kiwixBadgeEl.classList.add('hidden');
+          tabBtnKiwix.classList.add('hidden');
+          if (paneKiwix.classList.contains('active')) {
+            switchTab('search');
+          }
+        }
+      }
 
       function escapeHtml(text) {
         const div = document.createElement('div');
@@ -1836,7 +1913,7 @@
               .map(function (g) { return g.name + ' (' + g.vram_mb + ' MB)'; })
               .join(', ');
           } else {
-            document.getElementById('hw-gpu').textContent = 'Sin GPU dedicada NVIDIA';
+            document.getElementById('hw-gpu').textContent = 'Sin GPU detectada';
           }
 
           document.getElementById('plan-tier').textContent =
@@ -1848,6 +1925,7 @@
           document.getElementById('plan-ctx').textContent = plan.context_size + ' tokens';
           document.getElementById('plan-reason').textContent = plan.reason;
 
+          renderKiwixState(data.kiwix_status);
           renderAlerts(data.engine_status, data.rag_status);
         } catch (err) {
           engineBadgeEl.className = 'badge error';

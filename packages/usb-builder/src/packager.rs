@@ -114,6 +114,18 @@ pub fn run_pack(manifest_path: &Path, out_dir: &Path) -> Result<PackReport> {
         }
     }
 
+    if let Some(ref kiwix_src) = manifest.kiwix_bin {
+        if !kiwix_src.is_file() {
+            bail!(
+                "El binario opcional kiwix_bin `{}` no existe o no es un archivo regular",
+                kiwix_src.display()
+            );
+        }
+        if let Some(ref expected) = manifest.kiwix_sha256 {
+            verify_expected_sha256(kiwix_src, expected, "kiwix_bin")?;
+        }
+    }
+
     for engine in &manifest.engines {
         if !engine.source.is_file() {
             bail!(
@@ -222,6 +234,21 @@ pub fn run_pack(manifest_path: &Path, out_dir: &Path) -> Result<PackReport> {
             )
         })?;
         tracked_files.push(catalog_dest);
+    }
+
+    if let Some(ref kiwix_src) = manifest.kiwix_bin {
+        let kiwix_dir = out_dir.join("plugins").join("kiwix");
+        fs::create_dir_all(&kiwix_dir)
+            .with_context(|| format!("No se pudo crear `{}`", kiwix_dir.display()))?;
+        let kiwix_name = kiwix_src
+            .file_name()
+            .context("Nombre de archivo inválido para `kiwix_bin`")?;
+        let kiwix_dest = kiwix_dir.join(kiwix_name);
+        fs::copy(kiwix_src, &kiwix_dest).with_context(|| {
+            format!("Error al copiar kiwix_bin hacia `{}`", kiwix_dest.display())
+        })?;
+        set_executable_if_unix(&kiwix_dest)?;
+        tracked_files.push(kiwix_dest);
     }
 
     // 6. Copiar recursivamente biblioteca/

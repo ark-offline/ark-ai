@@ -73,8 +73,9 @@ pub fn select_execution_plan(hw: &HardwareProfile) -> ExecutionPlan {
     // Reservamos un núcleo físico para que el sistema operativo anfitrión responda sin bloqueos.
     let threads = hw.physical_cores.saturating_sub(1).max(1);
     let best_nvidia = best_nvidia_gpu(hw);
+    let best_vulkan = best_vulkan_gpu(hw);
 
-    // --- Tier 3 (High): NVIDIA >= 12 GB VRAM, o >= 28 GB RAM con AVX2 ---
+    // --- Tier 3 (High): GPU >= 12 GB VRAM (CUDA o Vulkan), o >= 28 GB RAM con AVX2 ---
     if let Some(gpu) = best_nvidia.filter(|g| g.vram_mb >= 12_000) {
         return ExecutionPlan {
             backend: ComputeBackend::Cuda,
@@ -86,6 +87,21 @@ pub fn select_execution_plan(hw: &HardwareProfile) -> ExecutionPlan {
             reason: format!(
                 "GPU NVIDIA {} con {} MB VRAM (>= 12 GB): descarga total CUDA y contexto extendido.",
                 gpu.name, gpu.vram_mb
+            ),
+        };
+    }
+
+    if let Some(gpu) = best_vulkan.filter(|g| g.vram_mb >= 12_000) {
+        return ExecutionPlan {
+            backend: ComputeBackend::Vulkan,
+            tier: ModelTier::Tier3High,
+            recommended_model: TIER3_MODEL_FILENAME.to_string(),
+            threads,
+            gpu_layers: 99,
+            context_size: 8192,
+            reason: format!(
+                "GPU {:?} {} con {} MB VRAM (>= 12 GB): descarga total Vulkan y contexto extendido.",
+                gpu.vendor, gpu.name, gpu.vram_mb
             ),
         };
     }
@@ -122,6 +138,36 @@ pub fn select_execution_plan(hw: &HardwareProfile) -> ExecutionPlan {
         }
 
         if hw.has_vulkan {
+            if let Some(gpu) = best_vulkan.filter(|g| g.vram_mb >= 6_000) {
+                return ExecutionPlan {
+                    backend: ComputeBackend::Vulkan,
+                    tier: ModelTier::Tier3High,
+                    recommended_model: TIER3_MODEL_FILENAME.to_string(),
+                    threads,
+                    gpu_layers: 35,
+                    context_size: 4096,
+                    reason: format!(
+                        "RAM amplia ({} MB) + AVX2 junto a {} ({} MB VRAM): Tier 3 con offload parcial Vulkan.",
+                        hw.total_ram_mb, gpu.name, gpu.vram_mb
+                    ),
+                };
+            }
+
+            if let Some(gpu) = best_vulkan.filter(|g| g.vram_mb >= 3_800) {
+                return ExecutionPlan {
+                    backend: ComputeBackend::Vulkan,
+                    tier: ModelTier::Tier3High,
+                    recommended_model: TIER3_MODEL_FILENAME.to_string(),
+                    threads,
+                    gpu_layers: 22,
+                    context_size: 4096,
+                    reason: format!(
+                        "RAM amplia ({} MB) + AVX2 junto a {} ({} MB VRAM): Tier 3 con offload parcial conservador Vulkan.",
+                        hw.total_ram_mb, gpu.name, gpu.vram_mb
+                    ),
+                };
+            }
+
             return ExecutionPlan {
                 backend: ComputeBackend::Vulkan,
                 tier: ModelTier::Tier3High,
@@ -150,9 +196,10 @@ pub fn select_execution_plan(hw: &HardwareProfile) -> ExecutionPlan {
         };
     }
 
-    // --- Tier 2 (Standard): NVIDIA >= 3.8 GB VRAM, o >= 7.5 GB RAM ---
-    let qualifies_tier2 =
-        best_nvidia.is_some_and(|g| g.vram_mb >= 3_800) || hw.total_ram_mb >= 7_500;
+    // --- Tier 2 (Standard): GPU >= 3.8 GB VRAM (CUDA o Vulkan), o >= 7.5 GB RAM ---
+    let qualifies_tier2 = best_nvidia.is_some_and(|g| g.vram_mb >= 3_800)
+        || best_vulkan.is_some_and(|g| g.vram_mb >= 3_800)
+        || hw.total_ram_mb >= 7_500;
 
     if qualifies_tier2 {
         if let Some(gpu) = best_nvidia.filter(|g| g.vram_mb >= 6_000) {
@@ -186,6 +233,36 @@ pub fn select_execution_plan(hw: &HardwareProfile) -> ExecutionPlan {
         }
 
         if hw.has_vulkan {
+            if let Some(gpu) = best_vulkan.filter(|g| g.vram_mb >= 6_000) {
+                return ExecutionPlan {
+                    backend: ComputeBackend::Vulkan,
+                    tier: ModelTier::Tier2Standard,
+                    recommended_model: TIER2_MODEL_FILENAME.to_string(),
+                    threads,
+                    gpu_layers: 99,
+                    context_size: 4096,
+                    reason: format!(
+                        "GPU {:?} {} con {} MB VRAM (>= 6 GB): descarga completa de capas en Vulkan.",
+                        gpu.vendor, gpu.name, gpu.vram_mb
+                    ),
+                };
+            }
+
+            if let Some(gpu) = best_vulkan.filter(|g| g.vram_mb >= 3_800) {
+                return ExecutionPlan {
+                    backend: ComputeBackend::Vulkan,
+                    tier: ModelTier::Tier2Standard,
+                    recommended_model: TIER2_MODEL_FILENAME.to_string(),
+                    threads,
+                    gpu_layers: 22,
+                    context_size: 4096,
+                    reason: format!(
+                        "GPU {:?} {} con {} MB VRAM (rango 4 GB): offload parcial Vulkan (22 capas) para evitar OOM.",
+                        gpu.vendor, gpu.name, gpu.vram_mb
+                    ),
+                };
+            }
+
             return ExecutionPlan {
                 backend: ComputeBackend::Vulkan,
                 tier: ModelTier::Tier2Standard,
@@ -194,7 +271,7 @@ pub fn select_execution_plan(hw: &HardwareProfile) -> ExecutionPlan {
                 gpu_layers: 20,
                 context_size: 4096,
                 reason: format!(
-                    "Equipo con {} MB RAM y soporte Vulkan activo sin GPU NVIDIA dedicada.",
+                    "Equipo con {} MB RAM y soporte Vulkan activo sobre gráficos integrados/compartidos.",
                     hw.total_ram_mb
                 ),
             };
@@ -263,6 +340,16 @@ pub(crate) fn best_nvidia_gpu(hw: &HardwareProfile) -> Option<&GpuInfo> {
     hw.gpus
         .iter()
         .filter(|g| g.vendor == GpuVendor::Nvidia)
+        .max_by_key(|g| g.vram_mb)
+}
+
+pub(crate) fn best_vulkan_gpu(hw: &HardwareProfile) -> Option<&GpuInfo> {
+    if !hw.has_vulkan {
+        return None;
+    }
+    hw.gpus
+        .iter()
+        .filter(|g| g.vendor != GpuVendor::Nvidia)
         .max_by_key(|g| g.vram_mb)
 }
 
@@ -628,5 +715,76 @@ context_size = 4096
         let parsed: toml::Value = toml::from_str(example_raw).unwrap();
         let models_arr = parsed["models"].as_array().unwrap();
         assert_eq!(models_arr.len(), 3);
+    }
+
+    #[test]
+    fn evaluate_model_optimal_and_partial_with_amd_vulkan_4gb_and_8gb_gpus() {
+        let amd_4gb_host = HardwareProfile {
+            total_ram_mb: 16_384,
+            available_ram_mb: 10_240,
+            physical_cores: 6,
+            logical_cores: 12,
+            has_avx2: true,
+            has_avx512: false,
+            has_vulkan: true,
+            gpus: vec![GpuInfo {
+                name: "AMD Radeon RX 6500 XT".to_string(),
+                vram_mb: 4_096,
+                vendor: GpuVendor::Amd,
+            }],
+        };
+
+        let amd_8gb_host = HardwareProfile {
+            total_ram_mb: 16_384,
+            available_ram_mb: 10_240,
+            physical_cores: 6,
+            logical_cores: 12,
+            has_avx2: true,
+            has_avx512: false,
+            has_vulkan: true,
+            gpus: vec![GpuInfo {
+                name: "AMD Radeon RX 6600".to_string(),
+                vram_mb: 8_192,
+                vendor: GpuVendor::Amd,
+            }],
+        };
+
+        // Plan base con select_execution_plan: 4 GB -> offload parcial 22 capas; 8 GB -> descarga total 99 capas
+        let plan_4gb = select_execution_plan(&amd_4gb_host);
+        assert_eq!(plan_4gb.backend, ComputeBackend::Vulkan);
+        assert_eq!(plan_4gb.tier, ModelTier::Tier2Standard);
+        assert_eq!(plan_4gb.gpu_layers, 22);
+
+        let plan_8gb = select_execution_plan(&amd_8gb_host);
+        assert_eq!(plan_8gb.backend, ComputeBackend::Vulkan);
+        assert_eq!(plan_8gb.tier, ModelTier::Tier2Standard);
+        assert_eq!(plan_8gb.gpu_layers, 99);
+
+        // Modelo 7B (~4.7 GB, requiere ~6.1 GB VRAM para descarga completa)
+        let model_7b = ModelCatalogEntry {
+            filename: "qwen2.5-7b-instruct-abliterated-q4_k_m.gguf".to_string(),
+            display_name: "Qwen 2.5 7B Abliterated".to_string(),
+            family: "Qwen".to_string(),
+            abliterated: true,
+            specialty: "Técnico profundo".to_string(),
+            size_mb: 4_700,
+            min_ram_mb: 8_192,
+            recommended_vram_mb: 6_144,
+            context_size: Some(8192),
+        };
+
+        // En AMD 4 GB VRAM -> Partial con offload híbrido anti-OOM en Vulkan
+        let eval_4gb = evaluate_model_for_hardware(&amd_4gb_host, &model_7b);
+        assert_eq!(eval_4gb.compatibility, ModelCompatibility::Partial);
+        assert_eq!(eval_4gb.plan.backend, ComputeBackend::Vulkan);
+        assert!(eval_4gb.plan.gpu_layers >= 8 && eval_4gb.plan.gpu_layers <= 32);
+        assert_eq!(eval_4gb.plan.context_size, 4096);
+
+        // En AMD 8 GB VRAM -> Optimal con descarga completa (-ngl 99) en Vulkan
+        let eval_8gb = evaluate_model_for_hardware(&amd_8gb_host, &model_7b);
+        assert_eq!(eval_8gb.compatibility, ModelCompatibility::Optimal);
+        assert_eq!(eval_8gb.plan.backend, ComputeBackend::Vulkan);
+        assert_eq!(eval_8gb.plan.gpu_layers, 99);
+        assert_eq!(eval_8gb.plan.context_size, 8192);
     }
 }

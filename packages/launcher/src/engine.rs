@@ -234,6 +234,11 @@ mod tests {
             model_file: fake_base.join("models").join("tier2-standard.gguf"),
             knowledge_db_path: fake_base.join("rag").join("knowledge.sqlite"),
             biblioteca_dir: fake_base.join("biblioteca"),
+            kiwix_binary: fake_base
+                .join("plugins")
+                .join("kiwix")
+                .join("kiwix-serve.exe"),
+            zim_dir: fake_base.join("biblioteca").join("zim"),
         };
         let plan = ExecutionPlan {
             backend: ComputeBackend::Cuda,

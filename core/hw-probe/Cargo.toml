@@ -9,3 +9,6 @@ description = "Autodetección offline de CPU, RAM, VRAM, SIMD y Vulkan para ark-
 [dependencies]
 serde.workspace = true
 sysinfo = "0.33"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.57", features = ["Win32_Graphics_Dxgi"] }

@@ -20,6 +20,7 @@ use tier_selector::{ExecutionPlan, ModelCompatibility, ModelEvaluation, discover
 use tokio::sync::{Mutex as AsyncMutex, Semaphore};
 
 use crate::engine::{EngineStatus, EngineSupervisor, LLAMA_SERVER_PORT};
+use crate::kiwix::{KIWIX_SERVER_PORT, KiwixStatus, KiwixSupervisor};
 use crate::lan::{LanRuntimeConfig, constant_time_eq};
 use crate::paths::RuntimePaths;
 use crate::sse::{QueueWaitGuard, spawn_llama_sse_proxy, sse_single_error};
@@ -145,13 +146,16 @@ pub struct AppState {
     pub hardware: HardwareProfile,
     pub runtime_paths: RuntimePaths,
     pub supervisor: Arc<AsyncMutex<EngineSupervisor>>,
+    pub kiwix_supervisor: Arc<AsyncMutex<KiwixSupervisor>>,
     pub knowledge_base: Arc<StdMutex<Option<KnowledgeBase>>>,
     pub rag_status: RagStatus,
     pub lan_config: LanRuntimeConfig,
     pub inference_semaphore: Arc<Semaphore>,
     pub waiting_in_queue: Arc<AtomicUsize>,
     pub http_client: reqwest::Client,
+    pub kiwix_http_client: reqwest::Client,
     pub engine_chat_url: String,
+    pub kiwix_base_url: String,
 }
 
 impl AppState {
@@ -159,6 +163,7 @@ impl AppState {
         hardware: HardwareProfile,
         runtime_paths: RuntimePaths,
         supervisor: Arc<AsyncMutex<EngineSupervisor>>,
+        kiwix_supervisor: Arc<AsyncMutex<KiwixSupervisor>>,
         knowledge_base: Option<KnowledgeBase>,
         rag_status: RagStatus,
         lan_config: LanRuntimeConfig,
@@ -168,17 +173,26 @@ impl AppState {
             .no_proxy()
             .build()?;
 
+        let kiwix_http_client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(30))
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+            .build()?;
+
         Ok(Self {
             hardware,
             runtime_paths,
             supervisor,
+            kiwix_supervisor,
             knowledge_base: Arc::new(StdMutex::new(knowledge_base)),
             rag_status,
             lan_config,
             inference_semaphore: Arc::new(Semaphore::new(1)),
             waiting_in_queue: Arc::new(AtomicUsize::new(0)),
             http_client,
+            kiwix_http_client,
             engine_chat_url: format!("http://127.0.0.1:{LLAMA_SERVER_PORT}/v1/chat/completions"),
+            kiwix_base_url: format!("http://127.0.0.1:{KIWIX_SERVER_PORT}"),
         })
     }
 }
@@ -191,6 +205,7 @@ pub struct StatusResponse {
     pub active_model: Option<String>,
     pub engine_status: EngineStatus,
     pub rag_status: RagStatus,
+    pub kiwix_status: KiwixStatus,
 }
 
 /// Respuesta de `GET /api/lan-info`.
@@ -346,6 +361,9 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/engine/switch", post(post_engine_switch))
         .route("/api/search", get(get_search))
         .route("/api/docs/{*path}", get(get_biblioteca_doc))
+        .route("/api/kiwix", get(proxy_kiwix))
+        .route("/api/kiwix/", get(proxy_kiwix))
+        .route("/api/kiwix/{*path}", get(proxy_kiwix))
         .route("/api/chat", post(post_chat))
         .route("/api/chat/stream", post(post_chat_stream))
         .route_layer(middleware::from_fn_with_state(
@@ -519,12 +537,18 @@ async fn get_status(State(state): State<Arc<AppState>>) -> Json<StatusResponse> 
         (status, active, plan)
     };
 
+    let kiwix_status = {
+        let mut ksup = state.kiwix_supervisor.lock().await;
+        ksup.status()
+    };
+
     Json(StatusResponse {
         hardware: state.hardware.clone(),
         plan,
         active_model,
         engine_status,
         rag_status: state.rag_status.clone(),
+        kiwix_status,
     })
 }
 
@@ -777,6 +801,159 @@ async fn get_biblioteca_doc(
         )
             .into_response(),
     }
+}
+
+/// Reescribe atributos HTML absolutos a la raíz (`href="/..."`, `src="/..."`, `action="/..."`)
+/// generados por `kiwix-serve` para que naveguen limpiamente bajo el prefijo `/api/kiwix/`.
+pub fn rewrite_kiwix_root_html_paths(html: &str) -> String {
+    let mut out = html.to_string();
+    for (needle, replacement) in [
+        ("href=\"/", "href=\"/api/kiwix/"),
+        ("src=\"/", "src=\"/api/kiwix/"),
+        ("action=\"/", "action=\"/api/kiwix/"),
+        ("href='/", "href='/api/kiwix/"),
+        ("src='/", "src='/api/kiwix/"),
+        ("action='/", "action='/api/kiwix/"),
+    ] {
+        out = out.replace(needle, replacement);
+    }
+    // Evitar doble prefijo si algún enlace ya incluía `/api/kiwix/` o era protocol-relative `//`
+    out = out
+        .replace("/api/kiwix/api/kiwix/", "/api/kiwix/")
+        .replace("href=\"/api/kiwix//", "href=\"//")
+        .replace("src=\"/api/kiwix//", "src=\"//")
+        .replace("href='/api/kiwix//", "href='//")
+        .replace("src='/api/kiwix//", "src='//");
+    out
+}
+
+async fn proxy_kiwix(State(state): State<Arc<AppState>>, req: Request) -> Response {
+    let current_kiwix = {
+        let mut ksup = state.kiwix_supervisor.lock().await;
+        ksup.status()
+    };
+
+    if matches!(current_kiwix, KiwixStatus::NotConfigured) {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({
+                "error": "Enciclopedia offline Kiwix no activa (`kiwix-serve` o archivos `*.zim` no configurados).",
+                "kiwix_status": KiwixStatus::NotConfigured
+            })),
+        )
+            .into_response();
+    }
+
+    let raw_uri_path = req.uri().path();
+    let tail = raw_uri_path
+        .strip_prefix("/api/kiwix")
+        .unwrap_or("")
+        .trim_start_matches('/');
+
+    if tail.contains('\0') || tail.split('/').any(|seg| seg == "..") {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "error": "Ruta de consulta Kiwix inválida."
+            })),
+        )
+            .into_response();
+    }
+
+    let base = state.kiwix_base_url.trim_end_matches('/');
+    let mut upstream_url = if tail.is_empty() {
+        format!("{base}/")
+    } else {
+        format!("{base}/{tail}")
+    };
+    if let Some(query) = req.uri().query()
+        && !query.is_empty()
+    {
+        upstream_url.push('?');
+        upstream_url.push_str(query);
+    }
+
+    let upstream_resp = match state.kiwix_http_client.get(&upstream_url).send().await {
+        Ok(resp) => resp,
+        Err(err) => {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({
+                    "error": format!(
+                        "No se pudo conectar con kiwix-serve en 127.0.0.1:{KIWIX_SERVER_PORT}: {err}"
+                    )
+                })),
+            )
+                .into_response();
+        }
+    };
+
+    let status =
+        StatusCode::from_u16(upstream_resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    let content_type = upstream_resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let cache_control = upstream_resp
+        .headers()
+        .get(reqwest::header::CACHE_CONTROL)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let rewritten_location = upstream_resp
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .map(|loc| {
+            if loc.starts_with('/') && !loc.starts_with("//") && !loc.starts_with("/api/kiwix") {
+                format!("/api/kiwix{loc}")
+            } else {
+                loc.to_string()
+            }
+        });
+
+    let body_bytes = match upstream_resp.bytes().await {
+        Ok(b) => b,
+        Err(err) => {
+            return (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({
+                    "error": format!("Error al recibir respuesta desde kiwix-serve: {err}")
+                })),
+            )
+                .into_response();
+        }
+    };
+
+    let is_html = content_type
+        .as_deref()
+        .is_some_and(|ct| ct.to_ascii_lowercase().contains("text/html"));
+
+    let final_bytes: Vec<u8> = if is_html {
+        let html_str = String::from_utf8_lossy(&body_bytes);
+        rewrite_kiwix_root_html_paths(&html_str).into_bytes()
+    } else {
+        body_bytes.to_vec()
+    };
+
+    let mut response_headers = HeaderMap::new();
+    if let Some(ct) = content_type
+        && let Ok(val) = ct.parse()
+    {
+        response_headers.insert(header::CONTENT_TYPE, val);
+    }
+    if let Some(cc) = cache_control
+        && let Ok(val) = cc.parse()
+    {
+        response_headers.insert(header::CACHE_CONTROL, val);
+    }
+    if let Some(loc) = rewritten_location
+        && let Ok(val) = loc.parse()
+    {
+        response_headers.insert(header::LOCATION, val);
+    }
+
+    (status, response_headers, final_bytes).into_response()
 }
 
 async fn post_chat(
@@ -1114,7 +1291,13 @@ mod tests {
             model_file: root.join("models").join("tier2-standard.gguf"),
             knowledge_db_path: root.join("rag").join("knowledge.sqlite"),
             biblioteca_dir: root.join("biblioteca"),
+            kiwix_binary: root.join("plugins").join("kiwix").join("kiwix-serve"),
+            zim_dir: root.join("biblioteca").join("zim"),
         }
+    }
+
+    fn dummy_kiwix(paths: &RuntimePaths) -> Arc<AsyncMutex<KiwixSupervisor>> {
+        Arc::new(AsyncMutex::new(KiwixSupervisor::spawn_or_degrade(paths)))
     }
 
     fn default_local_lan_cfg() -> LanRuntimeConfig {
@@ -1217,12 +1400,14 @@ mod tests {
         let supervisor = Arc::new(AsyncMutex::new(EngineSupervisor::spawn_or_degrade(
             &paths, &plan,
         )));
+        let kiwix_sup = dummy_kiwix(&paths);
         let (kb, rag_status) = open_rag_or_degrade(&paths.knowledge_db_path);
         let state = Arc::new(
             AppState::new(
                 hw,
                 paths,
                 supervisor,
+                kiwix_sup,
                 kb,
                 rag_status,
                 default_local_lan_cfg(),
@@ -1259,6 +1444,14 @@ mod tests {
             status_body.rag_status,
             RagStatus::MissingDb { .. }
         ));
+        assert_eq!(status_body.kiwix_status, KiwixStatus::NotConfigured);
+
+        let kiwix_res = client
+            .get(format!("{base_url}/api/kiwix/wikipedia/A/Agua"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(kiwix_res.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
 
         let search_res = client
             .get(format!("{base_url}/api/search?q=agua"))
@@ -1336,12 +1529,14 @@ context_size = 4096
         let supervisor = Arc::new(AsyncMutex::new(EngineSupervisor::spawn_or_degrade(
             &paths, &plan,
         )));
+        let kiwix_sup = dummy_kiwix(&paths);
         let (kb, rag_status) = open_rag_or_degrade(&paths.knowledge_db_path);
         let state = Arc::new(
             AppState::new(
                 hw,
                 paths,
                 supervisor,
+                kiwix_sup,
                 kb,
                 rag_status,
                 default_local_lan_cfg(),
@@ -1432,11 +1627,13 @@ context_size = 4096
         let (kb, rag_status) = open_rag_or_degrade(&paths.knowledge_db_path);
         assert!(matches!(rag_status, RagStatus::Ready { .. }));
 
+        let kiwix_sup = dummy_kiwix(&paths);
         let state = Arc::new(
             AppState::new(
                 hw,
                 paths,
                 supervisor,
+                kiwix_sup,
                 kb,
                 rag_status,
                 default_local_lan_cfg(),
@@ -1498,8 +1695,9 @@ context_size = 4096
         let state = Arc::new(
             AppState::new(
                 hw,
-                paths,
+                paths.clone(),
                 supervisor,
+                dummy_kiwix(&paths),
                 None,
                 RagStatus::MissingDb {
                     expected_db: "none".to_string(),
@@ -1659,11 +1857,13 @@ context_size = 4096
         let supervisor = Arc::new(AsyncMutex::new(EngineSupervisor::new_running_for_test(
             plan,
         )));
+        let kiwix_sup = dummy_kiwix(&paths);
 
         let mut state_inner = AppState::new(
             hw,
             paths,
             supervisor,
+            kiwix_sup,
             None,
             RagStatus::MissingDb {
                 expected_db: "none".to_string(),
@@ -1773,12 +1973,14 @@ context_size = 4096
         let supervisor = Arc::new(AsyncMutex::new(EngineSupervisor::spawn_or_degrade(
             &paths, &plan,
         )));
+        let kiwix_sup = dummy_kiwix(&paths);
         let (kb, rag_status) = open_rag_or_degrade(&paths.knowledge_db_path);
         let state = Arc::new(
             AppState::new(
                 hw,
                 paths,
                 supervisor,
+                kiwix_sup,
                 kb,
                 rag_status,
                 default_local_lan_cfg(),
@@ -1877,5 +2079,112 @@ context_size = 4096
         }
 
         server_handle.abort();
+    }
+
+    #[tokio::test]
+    async fn api_kiwix_proxies_read_only_requests_when_ready_and_rewrites_root_links() {
+        let mock_kiwix = Router::new()
+            .route(
+                "/",
+                get(|| async {
+                    (
+                        StatusCode::OK,
+                        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+                        "<html><head><link href=\"/skin/kiwix.css\" rel=\"stylesheet\"></head><body><form action=\"/search\"><a href=\"/wikimed_es/A/Torniquete\">Torniquete</a></form></body></html>",
+                    )
+                }),
+            )
+            .route(
+                "/wikimed_es/A/Torniquete",
+                get(|| async {
+                    (
+                        StatusCode::OK,
+                        [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+                        "Control de hemorragia arterial en extremidades.",
+                    )
+                }),
+            );
+
+        let mock_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mock_addr = mock_listener.local_addr().unwrap();
+        let mock_handle = tokio::spawn(async move {
+            let _ = axum::serve(mock_listener, mock_kiwix).await;
+        });
+
+        let (hw, plan) = dummy_hw_and_plan();
+        let paths = dummy_paths(Path::new("__kiwix_proxy_test__"));
+        let supervisor = Arc::new(AsyncMutex::new(EngineSupervisor::spawn_or_degrade(
+            &paths, &plan,
+        )));
+        let kiwix_sup = Arc::new(AsyncMutex::new(KiwixSupervisor::new_ready_for_test(vec![
+            "wikimed_es.zim".to_string(),
+        ])));
+
+        let mut state_inner = AppState::new(
+            hw,
+            paths,
+            supervisor,
+            kiwix_sup,
+            None,
+            RagStatus::MissingDb {
+                expected_db: "none".to_string(),
+            },
+            default_local_lan_cfg(),
+        )
+        .unwrap();
+        state_inner.kiwix_base_url = format!("http://{mock_addr}");
+        let state = Arc::new(state_inner);
+
+        let app = build_router(state);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_handle = tokio::spawn(async move {
+            let _ = axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await;
+        });
+
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let base_url = format!("http://{addr}");
+
+        let status_body: StatusResponse = client
+            .get(format!("{base_url}/api/status"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(
+            status_body.kiwix_status,
+            KiwixStatus::Ready {
+                zim_count: 1,
+                files: vec!["wikimed_es.zim".to_string()],
+            }
+        );
+
+        let home_res = client
+            .get(format!("{base_url}/api/kiwix/"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(home_res.status(), reqwest::StatusCode::OK);
+        let home_html = home_res.text().await.unwrap();
+        assert!(home_html.contains("href=\"/api/kiwix/skin/kiwix.css\""));
+        assert!(home_html.contains("action=\"/api/kiwix/search\""));
+        assert!(home_html.contains("href=\"/api/kiwix/wikimed_es/A/Torniquete\""));
+
+        let article_res = client
+            .get(format!("{base_url}/api/kiwix/wikimed_es/A/Torniquete"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(article_res.status(), reqwest::StatusCode::OK);
+        assert!(article_res.text().await.unwrap().contains("hemorragia"));
+
+        server_handle.abort();
+        mock_handle.abort();
     }
 }

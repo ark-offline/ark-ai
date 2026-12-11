@@ -2,6 +2,7 @@
 
 mod cli;
 mod engine;
+mod kiwix;
 mod lan;
 mod paths;
 mod server;
@@ -19,6 +20,7 @@ use tokio::sync::Mutex as AsyncMutex;
 
 use crate::cli::parse_cli_args;
 use crate::engine::EngineSupervisor;
+use crate::kiwix::KiwixSupervisor;
 use crate::lan::LanRuntimeConfig;
 use crate::paths::resolve_runtime_paths;
 use crate::server::{AppState, build_router, open_rag_or_degrade};
@@ -71,11 +73,15 @@ async fn main() -> Result<()> {
         &runtime_paths,
         &plan,
     )));
+    let kiwix_supervisor = Arc::new(AsyncMutex::new(KiwixSupervisor::spawn_or_degrade(
+        &runtime_paths,
+    )));
     let (knowledge_base, rag_status) = open_rag_or_degrade(&runtime_paths.knowledge_db_path);
     let state = Arc::new(AppState::new(
         hardware,
         runtime_paths,
         Arc::clone(&supervisor),
+        Arc::clone(&kiwix_supervisor),
         knowledge_base,
         rag_status,
         lan_config,
@@ -113,6 +119,7 @@ async fn main() -> Result<()> {
     .context("Fallo en el bucle principal del servidor HTTP")?;
 
     supervisor.lock().await.shutdown().await;
+    kiwix_supervisor.lock().await.shutdown().await;
     tracing::info!("ark-ai detenido limpiamente.");
     Ok(())
 }

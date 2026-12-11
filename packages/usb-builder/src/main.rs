@@ -105,6 +105,14 @@ mod tests {
         fs::write(&model_src, b"GGUF_DUMMY_WEIGHTS_PAYLOAD_1234567890").unwrap();
         let model_sha = compute_file_sha256(&model_src).unwrap();
 
+        let kiwix_src = staging.join("kiwix-serve.exe");
+        fs::write(&kiwix_src, b"FAKE_KIWIX_SERVE_PORTABLE_BIN").unwrap();
+        let kiwix_sha = compute_file_sha256(&kiwix_src).unwrap();
+
+        let zim_src_dir = staging.join("biblioteca").join("zim");
+        fs::create_dir_all(&zim_src_dir).unwrap();
+        fs::write(zim_src_dir.join("wikimed_es.zim"), b"ZIM_OFFLINE_ARCHIVE").unwrap();
+
         fs::write(
             biblioteca_src.join("potabilizacion.md"),
             "# Potabilización\nHervir el agua durante 3 minutos en zonas de gran altitud.",
@@ -116,6 +124,8 @@ mod tests {
             r#"
 launcher_bin = "launcher.exe"
 biblioteca_dir = "biblioteca"
+kiwix_bin = "kiwix-serve.exe"
+kiwix_sha256 = "{kiwix_sha}"
 
 [[engines]]
 backend = "cuda"
@@ -156,6 +166,8 @@ sha256 = "{model_sha}"
         assert!(checksums_raw.contains("  rag/knowledge.sqlite\n"));
         assert!(checksums_raw.contains("  models/tier2-standard.gguf\n"));
         assert!(checksums_raw.contains("  engines/cuda/llama-server.exe\n"));
+        assert!(checksums_raw.contains("  plugins/kiwix/kiwix-serve.exe\n"));
+        assert!(checksums_raw.contains("  biblioteca/zim/wikimed_es.zim\n"));
         assert!(checksums_raw.contains(&format!("  {WINDOWS_LAN_BAT_FILENAME}\n")));
         assert!(checksums_raw.contains(&format!("  {LINUX_LAN_SH_FILENAME}\n")));
 

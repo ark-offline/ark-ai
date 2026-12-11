@@ -7,7 +7,7 @@ use std::path::Path;
 use hw_probe::HardwareProfile;
 use serde::{Deserialize, Serialize};
 
-use crate::{ComputeBackend, ExecutionPlan, ModelTier, best_nvidia_gpu};
+use crate::{ComputeBackend, ExecutionPlan, ModelTier, best_nvidia_gpu, best_vulkan_gpu};
 
 const BYTES_PER_MB: u64 = 1024 * 1024;
 
@@ -166,8 +166,53 @@ pub fn evaluate_model_for_hardware(
         }
     }
 
-    // 3. Evaluación con runtime Vulkan (sin NVIDIA suficiente)
+    // 3. Evaluación con runtime Vulkan (GPUs dedicadas AMD / Intel Arc o integradas UMA)
     if hw.has_vulkan {
+        if let Some(vgpu) = best_vulkan_gpu(hw).filter(|g| g.vram_mb >= 2_500) {
+            if vgpu.vram_mb >= effective_rec_vram_mb {
+                let context_size = entry.context_size.unwrap_or(default_ctx);
+                let note = format!(
+                    "Óptimo en Vulkan ({}): {} MB VRAM cubren cómodamente los {} MB recomendados (descarga total).",
+                    vgpu.name, vgpu.vram_mb, effective_rec_vram_mb
+                );
+                return ModelEvaluation {
+                    entry: entry.clone(),
+                    compatibility: ModelCompatibility::Optimal,
+                    plan: ExecutionPlan {
+                        backend: ComputeBackend::Vulkan,
+                        tier,
+                        recommended_model: entry.filename.clone(),
+                        threads,
+                        gpu_layers: 99,
+                        context_size,
+                        reason: note.clone(),
+                    },
+                    note,
+                };
+            }
+
+            let gpu_layers = estimate_partial_gpu_layers(vgpu.vram_mb, effective_size_mb);
+            let context_size = entry.context_size.unwrap_or(default_ctx).min(4096);
+            let note = format!(
+                "Parcial en Vulkan ({}): {} MB VRAM para {} MB recomendados; offload híbrido de {} capas a GPU + RAM.",
+                vgpu.name, vgpu.vram_mb, effective_rec_vram_mb, gpu_layers
+            );
+            return ModelEvaluation {
+                entry: entry.clone(),
+                compatibility: ModelCompatibility::Partial,
+                plan: ExecutionPlan {
+                    backend: ComputeBackend::Vulkan,
+                    tier,
+                    recommended_model: entry.filename.clone(),
+                    threads,
+                    gpu_layers,
+                    context_size,
+                    reason: note.clone(),
+                },
+                note,
+            };
+        }
+
         if effective_size_mb <= 2_200
             && hw.total_ram_mb >= effective_min_ram_mb.saturating_add(2_048)
         {

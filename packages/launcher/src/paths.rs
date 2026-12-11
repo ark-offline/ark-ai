@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use tier_selector::{ComputeBackend, ExecutionPlan};
 
-/// Rutas esperadas en el medio portable para inferencia local, catálogo de modelos y biblioteca RAG.
+/// Rutas esperadas en el medio portable para inferencia local, catálogo de modelos, biblioteca RAG y Kiwix.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimePaths {
     pub base_dir: PathBuf,
@@ -14,6 +14,8 @@ pub struct RuntimePaths {
     pub model_file: PathBuf,
     pub knowledge_db_path: PathBuf,
     pub biblioteca_dir: PathBuf,
+    pub kiwix_binary: PathBuf,
+    pub zim_dir: PathBuf,
 }
 
 /// Nombre canónico del subdirectorio de motor dentro de `<base_dir>/engines/`.
@@ -50,6 +52,38 @@ pub fn engine_binary_for_backend(base_dir: &Path, backend: ComputeBackend) -> Pa
     engine_binary_for_backend_os(base_dir, backend, cfg!(target_os = "windows"))
 }
 
+/// Resuelve la ruta portable esperada para el binario opcional `kiwix-serve` según el SO.
+pub fn kiwix_binary_for_os(base_dir: &Path, is_windows: bool) -> PathBuf {
+    let bin_name = if is_windows {
+        "kiwix-serve.exe"
+    } else {
+        "kiwix-serve"
+    };
+    base_dir.join("plugins").join("kiwix").join(bin_name)
+}
+
+/// Escanea `<base_dir>/biblioteca/zim` y devuelve los archivos `*.zim` ordenados por nombre.
+pub fn discover_zim_files(zim_dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(zim_dir) else {
+        return Vec::new();
+    };
+
+    let mut zims: Vec<PathBuf> = entries
+        .filter_map(std::result::Result::ok)
+        .map(|e| e.path())
+        .filter(|path| {
+            path.is_file()
+                && path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("zim"))
+        })
+        .collect();
+
+    zims.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+    zims
+}
+
 /// Obtiene el directorio base a partir de la ruta del ejecutable actual.
 pub fn resolve_base_dir_from_exe(exe_path: &Path) -> Result<PathBuf> {
     exe_path.parent().map(Path::to_path_buf).with_context(|| {
@@ -72,6 +106,8 @@ pub fn resolve_runtime_paths_for_os(
     let model_file = models_dir.join(&plan.recommended_model);
     let knowledge_db_path = base_dir.join("rag").join("knowledge.sqlite");
     let biblioteca_dir = base_dir.join("biblioteca");
+    let kiwix_binary = kiwix_binary_for_os(base_dir, is_windows);
+    let zim_dir = biblioteca_dir.join("zim");
 
     RuntimePaths {
         base_dir: base_dir.to_path_buf(),
@@ -80,6 +116,8 @@ pub fn resolve_runtime_paths_for_os(
         model_file,
         knowledge_db_path,
         biblioteca_dir,
+        kiwix_binary,
+        zim_dir,
     }
 }
 
@@ -141,6 +179,14 @@ mod tests {
             expected_base.join("rag").join("knowledge.sqlite")
         );
         assert_eq!(paths.biblioteca_dir, expected_base.join("biblioteca"));
+        assert_eq!(
+            paths.kiwix_binary,
+            expected_base
+                .join("plugins")
+                .join("kiwix")
+                .join("kiwix-serve.exe")
+        );
+        assert_eq!(paths.zim_dir, expected_base.join("biblioteca").join("zim"));
     }
 
     #[test]
@@ -170,6 +216,11 @@ mod tests {
             mount_root.join("rag").join("knowledge.sqlite")
         );
         assert_eq!(paths.biblioteca_dir, mount_root.join("biblioteca"));
+        assert_eq!(
+            paths.kiwix_binary,
+            mount_root.join("plugins").join("kiwix").join("kiwix-serve")
+        );
+        assert_eq!(paths.zim_dir, mount_root.join("biblioteca").join("zim"));
     }
 
     #[test]
@@ -197,5 +248,17 @@ mod tests {
             base_dir.join("rag").join("knowledge.sqlite")
         );
         assert_eq!(unix_paths.biblioteca_dir, base_dir.join("biblioteca"));
+        assert_eq!(
+            win_paths.kiwix_binary,
+            base_dir
+                .join("plugins")
+                .join("kiwix")
+                .join("kiwix-serve.exe")
+        );
+        assert_eq!(
+            unix_paths.kiwix_binary,
+            base_dir.join("plugins").join("kiwix").join("kiwix-serve")
+        );
+        assert_eq!(unix_paths.zim_dir, base_dir.join("biblioteca").join("zim"));
     }
 }

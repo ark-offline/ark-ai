@@ -15,6 +15,8 @@ pub struct PackManifest {
     pub launcher_sha256: Option<String>,
     pub biblioteca_dir: PathBuf,
     pub catalog_path: Option<PathBuf>,
+    pub kiwix_bin: Option<PathBuf>,
+    pub kiwix_sha256: Option<String>,
     #[serde(default)]
     pub engines: Vec<EngineAsset>,
     #[serde(default)]
@@ -57,6 +59,9 @@ impl PackManifest {
         parsed.biblioteca_dir = resolve_against(base_dir, &parsed.biblioteca_dir);
         if let Some(ref cat) = parsed.catalog_path {
             parsed.catalog_path = Some(resolve_against(base_dir, cat));
+        }
+        if let Some(ref kbin) = parsed.kiwix_bin {
+            parsed.kiwix_bin = Some(resolve_against(base_dir, kbin));
         }
 
         for engine in &mut parsed.engines {

@@ -65,3 +65,26 @@ source = "../staging/engines/cpu-avx2/llama-server.exe"
 filename = "tier2-standard.gguf"
 source = "../staging/models/qwen2.5-3b-instruct-q4_k_m.gguf"
 sha256 = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+
+# ------------------------------------------------------------------------------
+# Enciclopedia Offline Kiwix + Archivos `.zim` (Opcional — `v1.3.0+`)
+# ------------------------------------------------------------------------------
+# Para habilitar la pestaña "Enciclopedia Offline (Kiwix)" en `launcher` (tanto en el
+# equipo anfitrión como desde celulares en Modo LAN vía `/api/kiwix/`):
+#
+# 1. Binario portable `kiwix-serve` (`kiwix-serve.exe` en Windows o `kiwix-serve` en Linux):
+#    Si descomentás `kiwix_bin`, `usb-builder pack` valida su hash opcional, lo copia en
+#    `<out>/plugins/kiwix/kiwix-serve[.exe]` (con permiso `+x` en Linux) y lo incluye en
+#    `<out>/CHECKSUMS.sha256`.
+#
+# kiwix_bin = "../staging/plugins/kiwix/kiwix-serve.exe"
+# kiwix_sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+#
+# 2. Archivos de enciclopedia `.zim` (ej. Wikipedia Médica, Wikibooks, iFixit):
+#    Ubicá tus archivos `*.zim` dentro de `<biblioteca_dir>/zim/` antes de ejecutar `pack`
+#    (por ejemplo `../biblioteca/zim/wikipedia_es_medicine_maxi.zim`).
+#    - `usb-builder pack` los copiará automáticamente a `<out>/biblioteca/zim/*.zim` y
+#      registrará sus hashes SHA-256 en `<out>/CHECKSUMS.sha256`.
+#    - `rag-engine` ignora automáticamente la extensión `.zim` al generar `knowledge.sqlite`,
+#      mientras que `launcher` autodescubre `<usb>/biblioteca/zim/*.zim` y levanta
+#      `kiwix-serve` aislado en `127.0.0.1:8082`.

@@ -24,6 +24,7 @@
 | `toml` | MIT OR Apache-2.0 | Parseo de manifiestos declarativos `manifest.toml` y catálogos `catalog.toml` (`tier-selector`, `usb-builder`). |
 | `qrcode` | MIT OR Apache-2.0 | Generación local 100 % offline de códigos QR en formato SVG vectorial para conexión en Modo LAN (`launcher`). |
 | `getrandom` | MIT OR Apache-2.0 | Obtención de entropía criptográfica del sistema operativo para PINs de 6 dígitos y tokens de sesión LAN (`launcher`). |
+| `windows` | MIT OR Apache-2.0 | Consulta nativa Win32 DXGI (`IDXGIFactory1`) en `< 5 ms` para autodetección de GPUs AMD, Intel y NVIDIA en Windows (`hw-probe`). |
 
 ---
 
