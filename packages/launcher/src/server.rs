@@ -205,6 +205,8 @@ pub struct StatusResponse {
     pub active_model: Option<String>,
     pub engine_status: EngineStatus,
     pub rag_status: RagStatus,
+    pub rag_schema_version: Option<i32>,
+    pub hybrid_search_available: bool,
     pub kiwix_status: KiwixStatus,
 }
 
@@ -237,12 +239,33 @@ pub struct SwitchEngineRequest {
     pub filename: String,
 }
 
-/// Parámetros de consulta para `GET /api/search?q=<query>&limit=<n>`.
+/// Modo de recuperación documental para `GET /api/search`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SearchMode {
+    #[default]
+    Hybrid,
+    Fts,
+}
+
+impl SearchMode {
+    pub fn parse_optional(raw: Option<&str>) -> std::result::Result<Self, String> {
+        match raw.map(str::trim) {
+            None | Some("") | Some("hybrid") => Ok(Self::Hybrid),
+            Some("fts") => Ok(Self::Fts),
+            Some(other) => Err(format!(
+                "Modo de búsqueda no válido `{other}`: valores permitidos `hybrid` o `fts`."
+            )),
+        }
+    }
+}
+
+/// Parámetros de consulta para `GET /api/search?q=<query>&limit=<n>&mode=<hybrid|fts>`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct SearchQuery {
     #[serde(default)]
     pub q: String,
     pub limit: Option<usize>,
+    pub mode: Option<String>,
 }
 
 /// Respuesta JSON de `GET /api/search`.
@@ -542,12 +565,25 @@ async fn get_status(State(state): State<Arc<AppState>>) -> Json<StatusResponse> 
         ksup.status()
     };
 
+    let (rag_schema_version, hybrid_search_available) = {
+        let guard = state
+            .knowledge_base
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match guard.as_ref() {
+            Some(kb) => (Some(kb.schema_version()), kb.hybrid_search_available()),
+            None => (None, false),
+        }
+    };
+
     Json(StatusResponse {
         hardware: state.hardware.clone(),
         plan,
         active_model,
         engine_status,
         rag_status: state.rag_status.clone(),
+        rag_schema_version,
+        hybrid_search_available,
         kiwix_status,
     })
 }
@@ -636,6 +672,18 @@ async fn get_search(
     State(state): State<Arc<AppState>>,
     Query(params): Query<SearchQuery>,
 ) -> impl IntoResponse {
+    let mode = match SearchMode::parse_optional(params.mode.as_deref()) {
+        Ok(m) => m,
+        Err(msg) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "error": msg
+                })),
+            );
+        }
+    };
+
     let limit = params
         .limit
         .unwrap_or(DEFAULT_SEARCH_LIMIT)
@@ -648,7 +696,10 @@ async fn get_search(
             .unwrap_or_else(|poisoned| poisoned.into_inner());
 
         match guard.as_ref() {
-            Some(kb) => Some(kb.search_fts(&params.q, limit)),
+            Some(kb) => Some(match mode {
+                SearchMode::Hybrid => kb.search_hybrid(&params.q, limit),
+                SearchMode::Fts => kb.search(&params.q, limit),
+            }),
             None => None,
         }
     };
@@ -1207,7 +1258,7 @@ fn retrieve_rag_for_chat(
         return (None, Vec::new());
     };
 
-    match kb.search_fts(query, RAG_CHAT_TOP_K) {
+    match kb.search_hybrid(query, RAG_CHAT_TOP_K) {
         Ok(hits) => {
             if hits.is_empty() && profile == PromptProfile::FreeTechnical {
                 (None, Vec::new())
@@ -1217,7 +1268,7 @@ fn retrieve_rag_for_chat(
             }
         }
         Err(err) => {
-            tracing::warn!(error = %err, "Fallo al consultar FTS5 durante chat; continuando sin contexto RAG");
+            tracing::warn!(error = %err, "Fallo al consultar búsqueda híbrida durante chat; continuando sin contexto RAG");
             (None, Vec::new())
         }
     }
@@ -1655,19 +1706,65 @@ context_size = 4096
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
         let base_url = format!("http://{addr}");
 
-        let res = client
+        let status_body: StatusResponse = client
+            .get(format!("{base_url}/api/status"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(status_body.rag_schema_version, Some(2));
+        assert!(status_body.hybrid_search_available);
+
+        // 1) mode=fts recupera coincidencia léxica exacta sin tildes
+        let res_fts = client
             .get(format!(
-                "{base_url}/api/search?q=potabilizacion%20sodis&limit=4"
+                "{base_url}/api/search?q=potabilizacion%20sodis&limit=4&mode=fts"
             ))
             .send()
             .await
             .unwrap();
-        assert_eq!(res.status(), reqwest::StatusCode::OK);
+        assert_eq!(res_fts.status(), reqwest::StatusCode::OK);
 
-        let body: SearchResponse = res.json().await.unwrap();
-        assert_eq!(body.results.len(), 1);
-        assert_eq!(body.results[0].citation, "[archivo.md - pág. 1]");
-        assert!(body.results[0].content.contains("SODIS"));
+        let body_fts: SearchResponse = res_fts.json().await.unwrap();
+        assert_eq!(body_fts.results.len(), 1);
+        assert_eq!(body_fts.results[0].citation, "[archivo.md - pág. 1]");
+        assert!(body_fts.results[0].content.contains("SODIS"));
+
+        // 2) Ante consulta con typos ("potablizacion boteyas"), mode=fts devuelve vacío mientras mode=hybrid recupera el manual
+        let typo_fts: SearchResponse = client
+            .get(format!(
+                "{base_url}/api/search?q=potablizacion%20boteyas&mode=fts"
+            ))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(typo_fts.results.is_empty());
+
+        let typo_hybrid: SearchResponse = client
+            .get(format!(
+                "{base_url}/api/search?q=potablizacion%20boteyas&mode=hybrid"
+            ))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(typo_hybrid.results.len(), 1);
+        assert_eq!(typo_hybrid.results[0].citation, "[archivo.md - pág. 1]");
+
+        // 3) Modo inválido responde 400 Bad Request
+        let bad_mode = client
+            .get(format!("{base_url}/api/search?q=agua&mode=invalid"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad_mode.status(), reqwest::StatusCode::BAD_REQUEST);
 
         server_handle.abort();
     }

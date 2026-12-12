@@ -6,8 +6,10 @@
 //! - Exige trazabilidad estricta con el formato `[Archivo.pdf - pág. X]`.
 
 mod chunker;
+mod embed;
 mod extractor;
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -18,10 +20,19 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::chunker::{DEFAULT_CHUNK_CHARS, DEFAULT_OVERLAP_CHARS, split_into_chunks};
+use crate::embed::{
+    EMBEDDING_DIMS, cosine_similarity_le_blob, embed_text_256, encode_vector_f32_le,
+};
 use crate::extractor::{extract_document, is_supported_document, read_file_bytes};
 
-/// Versión congelada del esquema SQLite (`PRAGMA user_version`) para `ark-ai` v1.0.0.
-pub const SCHEMA_VERSION: i32 = 1;
+/// Versión legada del esquema SQLite (`v1.0.0` — `v1.2.0`, FTS5 puro).
+pub const SCHEMA_VERSION_V1: i32 = 1;
+
+/// Versión activa del esquema SQLite (`PRAGMA user_version`) para `ark-ai` `v1.3.0+` (FTS5 + vectores locales).
+pub const SCHEMA_VERSION: i32 = 2;
+
+const RRF_K: f64 = 60.0;
+const MIN_VECTOR_COSINE_SIM: f32 = 0.14;
 
 const SCHEMA_SQL: &str = "
 CREATE TABLE IF NOT EXISTS documents (
@@ -63,6 +74,14 @@ CREATE TRIGGER IF NOT EXISTS chunks_au AFTER UPDATE ON chunks BEGIN
 END;
 ";
 
+const SCHEMA_V2_VECTORS_SQL: &str = "
+CREATE TABLE IF NOT EXISTS chunk_vectors (
+    chunk_id INTEGER PRIMARY KEY REFERENCES chunks(id) ON DELETE CASCADE,
+    dims INTEGER NOT NULL,
+    vector BLOB NOT NULL
+);
+";
+
 /// Cita trazable a un documento local verificado.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceCitation {
@@ -102,13 +121,27 @@ pub struct SearchResult {
     pub citation: String,
 }
 
-/// Base de conocimiento portable respaldada por SQLite + FTS5 embebido (`bundled`).
+/// Base de conocimiento portable respaldada por SQLite + FTS5 + vectores locales (`bundled`).
 pub struct KnowledgeBase {
     conn: Connection,
+    schema_version: i32,
 }
 
 impl KnowledgeBase {
-    /// Abre o inicializa el archivo SQLite en `db_path`, migrando el esquema y activando claves foráneas.
+    /// Devuelve la versión de esquema (`PRAGMA user_version`) detectada al abrir la base (`1` o `2`).
+    pub fn schema_version(&self) -> i32 {
+        self.schema_version
+    }
+
+    /// Indica si la base dispone del esquema `v2` y vectores locales listos para búsqueda híbrida.
+    pub fn hybrid_search_available(&self) -> bool {
+        if self.schema_version < SCHEMA_VERSION {
+            return false;
+        }
+        self.has_populated_vectors()
+    }
+
+    /// Abre o inicializa el archivo SQLite en `db_path`, migrando `v1 -> v2` si corresponde y activando claves foráneas.
     pub fn open(db_path: &Path) -> Result<Self> {
         if let Some(parent) = db_path.parent()
             && !parent.as_os_str().is_empty()
@@ -134,7 +167,8 @@ impl KnowledgeBase {
     /// Abre una base de conocimiento existente en modo estricto de solo lectura
     /// (`SQLITE_OPEN_READ_ONLY`), ideal para unidades USB con protección física contra escritura.
     ///
-    /// No ejecuta migraciones ni escrituras y valida que `PRAGMA user_version == SCHEMA_VERSION`.
+    /// Retrocompatible con bases `user_version == 1` (opera en modo FTS5 puro sin exigir `chunk_vectors`)
+    /// y bases `user_version == 2` (habilita búsqueda híbrida FTS5 + vectorial).
     pub fn open_read_only(db_path: &Path) -> Result<Self> {
         let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
         let conn = Connection::open_with_flags(db_path, flags).with_context(|| {
@@ -148,14 +182,17 @@ impl KnowledgeBase {
             .context("No se pudo configurar PRAGMA busy_timeout en modo solo lectura")?;
 
         let current_version = read_user_version(&conn)?;
-        if current_version != SCHEMA_VERSION {
+        if current_version != SCHEMA_VERSION_V1 && current_version != SCHEMA_VERSION {
             bail!(
-                "Versión de esquema SQLite incompatible en `{}`: encontrada user_version={current_version}, esperada SCHEMA_VERSION={SCHEMA_VERSION}",
+                "Versión de esquema SQLite incompatible en `{}`: encontrada user_version={current_version}, soportadas {SCHEMA_VERSION_V1} o {SCHEMA_VERSION}",
                 db_path.display()
             );
         }
 
-        Ok(Self { conn })
+        Ok(Self {
+            conn,
+            schema_version: current_version,
+        })
     }
 
     /// Abre una base de conocimiento efímera en memoria RAM (ideal para pruebas y diagnósticos).
@@ -165,11 +202,14 @@ impl KnowledgeBase {
         Self::init_connection(conn)
     }
 
-    fn init_connection(conn: Connection) -> Result<Self> {
+    fn init_connection(mut conn: Connection) -> Result<Self> {
         let current_version = read_user_version(&conn)?;
-        if current_version != 0 && current_version != SCHEMA_VERSION {
+        if current_version != 0
+            && current_version != SCHEMA_VERSION_V1
+            && current_version != SCHEMA_VERSION
+        {
             bail!(
-                "Versión de esquema SQLite incompatible: encontrada user_version={current_version}, esperada SCHEMA_VERSION={SCHEMA_VERSION}"
+                "Versión de esquema SQLite incompatible: encontrada user_version={current_version}, soportadas {SCHEMA_VERSION_V1} o {SCHEMA_VERSION}"
             );
         }
 
@@ -179,13 +219,23 @@ impl KnowledgeBase {
             .context("No se pudo configurar PRAGMA busy_timeout")?;
         conn.execute_batch(SCHEMA_SQL)
             .context("Error al inicializar el esquema SQLite FTS5 de knowledge.sqlite")?;
+        conn.execute_batch(SCHEMA_V2_VECTORS_SQL)
+            .context("Error al inicializar la tabla vectorial chunk_vectors (esquema v2)")?;
 
-        if current_version == 0 {
-            conn.pragma_update(None, "user_version", SCHEMA_VERSION)
-                .context("No se pudo fijar PRAGMA user_version en knowledge.sqlite")?;
+        if current_version == SCHEMA_VERSION_V1 {
+            backfill_missing_chunk_vectors(&mut conn)
+                .context("Error al migrar vectores locales durante actualización v1 -> v2")?;
         }
 
-        Ok(Self { conn })
+        if current_version != SCHEMA_VERSION {
+            conn.pragma_update(None, "user_version", SCHEMA_VERSION)
+                .context("No se pudo fijar PRAGMA user_version = 2 en knowledge.sqlite")?;
+        }
+
+        Ok(Self {
+            conn,
+            schema_version: SCHEMA_VERSION,
+        })
     }
 
     /// Recorre recursivamente `dir` indexando archivos `.md`, `.txt` y `.pdf`.
@@ -265,6 +315,10 @@ impl KnowledgeBase {
                 let mut insert_chunk = tx.prepare_cached(
                     "INSERT INTO chunks (doc_id, page_number, chunk_index, content) VALUES (?1, ?2, ?3, ?4)",
                 )?;
+                let mut insert_vec = tx.prepare_cached(
+                    "INSERT INTO chunk_vectors (chunk_id, dims, vector) VALUES (?1, ?2, ?3)",
+                )?;
+                let dims_i64 = i64::try_from(EMBEDDING_DIMS).unwrap_or(256);
 
                 for (page_number, page_text) in &extracted.pages {
                     let page_chunks =
@@ -278,6 +332,13 @@ impl KnowledgeBase {
                             chunk_idx_i64,
                             chunk_content
                         ])?;
+                        let chunk_id = tx.last_insert_rowid();
+
+                        if let Some(embedding) = embed_text_256(chunk_content) {
+                            let blob = encode_vector_f32_le(&embedding);
+                            insert_vec.execute(params![chunk_id, dims_i64, blob])?;
+                        }
+
                         report.chunks_created += 1;
                     }
                 }
@@ -351,6 +412,272 @@ impl KnowledgeBase {
 
         Ok(results)
     }
+
+    /// Alias ergonómico de [`KnowledgeBase::search_fts`] (búsqueda léxica FTS5 pura).
+    pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchResult>> {
+        self.search_fts(query, limit)
+    }
+
+    /// Ejecuta búsqueda híbrida combinando ranking léxico (`FTS5 BM25`) y similitud coseno
+    /// sobre `chunk_vectors` (`256` dims `f32` little-endian) mediante **Reciprocal Rank Fusion**
+    /// (`1.0 / (60.0 + rank)`).
+    ///
+    /// Si la base tiene esquema `v1` o `chunk_vectors` está vacía, hace fallback transparente
+    /// a [`KnowledgeBase::search_fts`].
+    pub fn search_hybrid(&self, query: &str, limit: usize) -> Result<Vec<SearchResult>> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+
+        if self.schema_version < SCHEMA_VERSION || !self.has_populated_vectors() {
+            return self.search_fts(query, limit);
+        }
+
+        let Some(query_vec) = embed_text_256(query) else {
+            return Ok(Vec::new());
+        };
+
+        let candidate_pool = limit.saturating_mul(4).clamp(24, 120);
+        let fts_candidates = self.query_fts_ranked_ids(query, candidate_pool)?;
+        let vec_candidates = self.query_vector_ranked_ids(&query_vec, candidate_pool)?;
+
+        if fts_candidates.is_empty() && vec_candidates.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        // Acumulación Reciprocal Rank Fusion: score(d) = sum(1.0 / (60.0 + rank_i))
+        let mut rrf_scores: BTreeMap<i64, f64> = BTreeMap::new();
+        let mut cached_results: BTreeMap<i64, SearchResult> = BTreeMap::new();
+
+        for (idx, (chunk_id, fts_res)) in fts_candidates.into_iter().enumerate() {
+            let rank = (idx + 1) as f64;
+            *rrf_scores.entry(chunk_id).or_insert(0.0) += 1.0 / (RRF_K + rank);
+            cached_results.insert(chunk_id, fts_res);
+        }
+
+        for (idx, chunk_id) in vec_candidates.into_iter().enumerate() {
+            let rank = (idx + 1) as f64;
+            *rrf_scores.entry(chunk_id).or_insert(0.0) += 1.0 / (RRF_K + rank);
+        }
+
+        let mut fused: Vec<(i64, f64)> = rrf_scores.into_iter().collect();
+        fused.sort_by(|a, b| {
+            b.1.partial_cmp(&a.1)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        fused.truncate(limit);
+
+        let mut output = Vec::with_capacity(fused.len());
+        for (chunk_id, rrf_score) in fused {
+            if let Some(mut item) = cached_results.remove(&chunk_id) {
+                item.score = rrf_score;
+                output.push(item);
+            } else if let Some(item) = self.fetch_chunk_by_id(chunk_id, rrf_score)? {
+                output.push(item);
+            }
+        }
+
+        Ok(output)
+    }
+
+    fn has_populated_vectors(&self) -> bool {
+        let table_exists: bool = self
+            .conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'chunk_vectors')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_or(false);
+
+        if !table_exists {
+            return false;
+        }
+
+        self.conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM chunk_vectors LIMIT 1)",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_or(false)
+    }
+
+    fn query_fts_ranked_ids(
+        &self,
+        raw_query: &str,
+        limit: usize,
+    ) -> Result<Vec<(i64, SearchResult)>> {
+        let Some(sanitized_query) = sanitize_fts5_query(raw_query) else {
+            return Ok(Vec::new());
+        };
+        let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
+
+        let mut stmt = self
+            .conn
+            .prepare_cached(
+                "SELECT
+                    c.id,
+                    d.filename,
+                    d.rel_path,
+                    c.page_number,
+                    c.content,
+                    bm25(chunks_fts) AS raw_rank
+                 FROM chunks_fts
+                 JOIN chunks c ON c.id = chunks_fts.rowid
+                 JOIN documents d ON d.id = c.doc_id
+                 WHERE chunks_fts MATCH ?1
+                 ORDER BY raw_rank ASC, d.rel_path ASC, c.page_number ASC, c.chunk_index ASC
+                 LIMIT ?2",
+            )
+            .context("Error al preparar consulta FTS5 para búsqueda híbrida")?;
+
+        let rows = stmt.query_map(params![sanitized_query, limit_i64], |row| {
+            let chunk_id: i64 = row.get(0)?;
+            let filename: String = row.get(1)?;
+            let rel_path: String = row.get(2)?;
+            let page_i64: i64 = row.get(3)?;
+            let content: String = row.get(4)?;
+            let raw_rank: f64 = row.get(5)?;
+
+            let page_number = u32::try_from(page_i64.max(1)).unwrap_or(1);
+            let score = (-raw_rank).max(0.0);
+            let citation = format_citation(&filename, page_number);
+
+            Ok((
+                chunk_id,
+                SearchResult {
+                    filename,
+                    rel_path,
+                    page_number,
+                    content,
+                    score,
+                    citation,
+                },
+            ))
+        })?;
+
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    fn query_vector_ranked_ids(
+        &self,
+        query_vec: &[f32; EMBEDDING_DIMS],
+        limit: usize,
+    ) -> Result<Vec<i64>> {
+        let dims_expected = i64::try_from(EMBEDDING_DIMS).unwrap_or(256);
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT chunk_id, dims, vector FROM chunk_vectors")
+            .context("Error al preparar escaneo vectorial sobre chunk_vectors")?;
+
+        let rows = stmt.query_map([], |row| {
+            let chunk_id: i64 = row.get(0)?;
+            let dims: i64 = row.get(1)?;
+            let blob_ref = row.get_ref(2)?;
+            let sim_opt = if dims == dims_expected {
+                blob_ref
+                    .as_blob()
+                    .ok()
+                    .and_then(|bytes| cosine_similarity_le_blob(query_vec, bytes))
+            } else {
+                None
+            };
+            Ok((chunk_id, sim_opt))
+        })?;
+
+        let mut scored: Vec<(i64, f32)> = Vec::new();
+        for item in rows {
+            let (chunk_id, sim_opt) = item?;
+            if let Some(sim) = sim_opt
+                && sim >= MIN_VECTOR_COSINE_SIM
+            {
+                scored.push((chunk_id, sim));
+            }
+        }
+
+        scored.sort_by(|a, b| {
+            b.1.partial_cmp(&a.1)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        scored.truncate(limit);
+
+        Ok(scored.into_iter().map(|(id, _)| id).collect())
+    }
+
+    fn fetch_chunk_by_id(&self, chunk_id: i64, score: f64) -> Result<Option<SearchResult>> {
+        self.conn
+            .query_row(
+                "SELECT d.filename, d.rel_path, c.page_number, c.content
+                 FROM chunks c
+                 JOIN documents d ON d.id = c.doc_id
+                 WHERE c.id = ?1",
+                params![chunk_id],
+                |row| {
+                    let filename: String = row.get(0)?;
+                    let rel_path: String = row.get(1)?;
+                    let page_i64: i64 = row.get(2)?;
+                    let content: String = row.get(3)?;
+                    let page_number = u32::try_from(page_i64.max(1)).unwrap_or(1);
+                    let citation = format_citation(&filename, page_number);
+
+                    Ok(SearchResult {
+                        filename,
+                        rel_path,
+                        page_number,
+                        content,
+                        score,
+                        citation,
+                    })
+                },
+            )
+            .optional()
+            .with_context(|| format!("Error al recuperar chunk id={chunk_id}"))
+    }
+}
+
+fn backfill_missing_chunk_vectors(conn: &mut Connection) -> Result<()> {
+    let missing: Vec<(i64, String)> = {
+        let mut stmt = conn.prepare(
+            "SELECT c.id, c.content
+             FROM chunks c
+             LEFT JOIN chunk_vectors cv ON cv.chunk_id = c.id
+             WHERE cv.chunk_id IS NULL",
+        )?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        let mut collected = Vec::new();
+        for item in rows {
+            collected.push(item?);
+        }
+        collected
+    };
+
+    if missing.is_empty() {
+        return Ok(());
+    }
+
+    let tx = conn.transaction()?;
+    {
+        let mut insert_vec = tx.prepare_cached(
+            "INSERT INTO chunk_vectors (chunk_id, dims, vector) VALUES (?1, ?2, ?3)",
+        )?;
+        let dims_i64 = i64::try_from(EMBEDDING_DIMS).unwrap_or(256);
+
+        for (chunk_id, content) in &missing {
+            if let Some(vec) = embed_text_256(content) {
+                let blob = encode_vector_f32_le(&vec);
+                insert_vec.execute(params![chunk_id, dims_i64, blob])?;
+            }
+        }
+    }
+    tx.commit()?;
+    Ok(())
 }
 
 /// Sanitiza una consulta libre de usuario para volverla segura frente a la gramática `MATCH` de FTS5.
@@ -771,5 +1098,109 @@ mod tests {
             Err(err) => err,
         };
         assert!(format!("{err_ro:#}").contains("99"));
+    }
+
+    #[test]
+    fn migrates_v1_database_to_v2_and_allows_read_only_on_legacy_v1() {
+        let tmp = TempDirGuard::new("migrate_v1_to_v2");
+        let v1_ro_path = tmp.path.join("legacy_v1_readonly.sqlite");
+        let v1_mig_path = tmp.path.join("legacy_v1_to_migrate.sqlite");
+
+        // Construir manualmente una base legada v1 (sin tabla chunk_vectors y con user_version = 1)
+        for path in [&v1_ro_path, &v1_mig_path] {
+            let conn = Connection::open(path).unwrap();
+            conn.execute_batch(SCHEMA_SQL).unwrap();
+            conn.execute(
+                "INSERT INTO documents (id, filename, rel_path, sha256, total_pages)
+                 VALUES (1, 'primeros_auxilios.md', 'salud/primeros_auxilios.md', 'abc123', 1)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO chunks (id, doc_id, page_number, chunk_index, content)
+                 VALUES (1, 1, 1, 0, 'Aplicar presión directa y torniquete arterial ante hemorragia severa.')",
+                [],
+            )
+            .unwrap();
+            conn.pragma_update(None, "user_version", SCHEMA_VERSION_V1)
+                .unwrap();
+        }
+
+        // 1) open_read_only sobre base v1 protegida contra escritura debe funcionar en FTS5 puro sin error
+        let mut perms = fs::metadata(&v1_ro_path).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&v1_ro_path, perms).unwrap();
+
+        let ro_v1 = KnowledgeBase::open_read_only(&v1_ro_path).unwrap();
+        assert_eq!(ro_v1.schema_version(), SCHEMA_VERSION_V1);
+        assert!(!ro_v1.hybrid_search_available());
+
+        // Tanto search como search_hybrid (vía fallback transparente) funcionan sobre v1 read-only
+        let fts_hits = ro_v1.search("torniquete hemorragia", 3).unwrap();
+        assert_eq!(fts_hits.len(), 1);
+        assert_eq!(fts_hits[0].citation, "[primeros_auxilios.md - pág. 1]");
+
+        let fallback_hits = ro_v1.search_hybrid("torniquete hemorragia", 3).unwrap();
+        assert_eq!(fallback_hits.len(), 1);
+        assert_eq!(fallback_hits[0].citation, "[primeros_auxilios.md - pág. 1]");
+        drop(ro_v1);
+
+        #[allow(clippy::permissions_set_readonly_false)]
+        {
+            let mut writable = fs::metadata(&v1_ro_path).unwrap().permissions();
+            writable.set_readonly(false);
+            let _ = fs::set_permissions(&v1_ro_path, writable);
+        }
+
+        // 2) open (modo escritura) sobre base v1 debe migrar limpiamente a v2 y poblar chunk_vectors
+        let migrated = KnowledgeBase::open(&v1_mig_path).unwrap();
+        assert_eq!(migrated.schema_version(), SCHEMA_VERSION);
+        assert_eq!(read_user_version(&migrated.conn).unwrap(), SCHEMA_VERSION);
+        assert!(migrated.hybrid_search_available());
+
+        let hybrid_hits = migrated.search_hybrid("torniikete emorragia", 3).unwrap();
+        assert_eq!(hybrid_hits.len(), 1);
+        assert_eq!(hybrid_hits[0].citation, "[primeros_auxilios.md - pág. 1]");
+    }
+
+    #[test]
+    fn search_hybrid_recovers_relevant_chunks_under_typos_and_preserves_exact_citations() {
+        let tmp = TempDirGuard::new("hybrid_typos_rrf");
+        let docs_dir = tmp.path.join("biblioteca");
+        fs::create_dir_all(&docs_dir).unwrap();
+
+        fs::write(
+            docs_dir.join("potabilizacion.md"),
+            "Protocolo de potabilización del agua mediante hervor continuo durante 3 minutos en gran altitud.",
+        )
+        .unwrap();
+        fs::write(
+            docs_dir.join("comunicaciones_vhf.md"),
+            "Configuración de antena dipolo para radiofrecuencia VHF en canal de emergencia 156.8 MHz.",
+        )
+        .unwrap();
+        fs::write(
+            docs_dir.join("baterias_solares.md"),
+            "Banco de baterías LiFePO4 de 12V conectado a controlador solar MPPT aislado.",
+        )
+        .unwrap();
+
+        let mut kb = KnowledgeBase::open_in_memory().unwrap();
+        kb.ingest_directory(&docs_dir).unwrap();
+        assert_eq!(kb.schema_version(), SCHEMA_VERSION);
+        assert!(kb.hybrid_search_available());
+
+        // Consulta con múltiples typos ("potablizacion agau herbor") donde FTS5 estricto devuelve 0 resultados
+        let typo_query = "potablizacion agau herbor";
+        let strict_fts = kb.search_fts(typo_query, 5).unwrap();
+        assert!(
+            strict_fts.is_empty(),
+            "FTS5 puro no coincide cuando todos los términos tienen errores de tipeo"
+        );
+
+        let hybrid_results = kb.search_hybrid(typo_query, 5).unwrap();
+        assert!(!hybrid_results.is_empty());
+        assert_eq!(hybrid_results[0].filename, "potabilizacion.md");
+        assert_eq!(hybrid_results[0].citation, "[potabilizacion.md - pág. 1]");
     }
 }

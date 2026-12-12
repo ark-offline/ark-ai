@@ -6,6 +6,13 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-11
+
+### Added
+- **Detección Nativa de GPUs AMD e Intel (`core/hw-probe` y `core/tier-selector`):** Consulta nativa en `< 5 ms` mediante Win32 DXGI (`IDXGIFactory1::EnumAdapters1`, filtrando *Microsoft Basic Render Driver* `0x1414` y adaptadores sin VRAM) en Windows y lector puro de `/sys/class/drm/card*/device/` (`0x1002` AMD + `mem_info_vram_total`, `0x8086` Intel) en Linux, aprovechando la VRAM detectada sobre `ComputeBackend::Vulkan` para escalar `-ngl` y `ModelCompatibility` con precisión anti-OOM.
+- **Búsqueda Híbrida Offline y `SCHEMA_VERSION = 2` (`core/rag-engine` y `packages/launcher`):** Nueva tabla `chunk_vectors` con embeddings deterministas locales normalizados L2 de `256` dimensiones (`f32` little-endian, tolerantes a errores de tipeo y variaciones morfológicas), fusión de rankings `FTS5 BM25` + similitud coseno mediante **Reciprocal Rank Fusion (RRF)** (`1.0 / (60.0 + rank)`), migración automática `v1 -> v2` en modo escritura, retrocompatibilidad estricta en `open_read_only` para USBs con bases `v1`, parámetro `mode=hybrid|fts` en `GET /api/search` y selector **Híbrido (FTS5 + Vector)** / **Solo FTS5** en la UI web.
+- **Integración Opcional de `kiwix-serve` (`packages/launcher` y `packages/usb-builder`):** Autodescubrimiento de `<base_dir>/plugins/kiwix/kiwix-serve[.exe]` y `<base_dir>/biblioteca/zim/*.zim`, supervisión aislada en `127.0.0.1:8082` (`KiwixSupervisor`), proxy inverso de solo lectura `GET /api/kiwix/{*path}` protegido por PIN en Modo LAN, pestaña **Enciclopedia Offline (Kiwix)** en la UI embebida y soporte opcional `kiwix_bin` / `kiwix_sha256` en `usb-builder pack`.
+
 ## [1.2.0] - 2026-12-10
 
 ### Added

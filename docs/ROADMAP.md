@@ -37,10 +37,10 @@ Esta hoja de ruta registra los hitos completados hasta `v1.0.0` y define la evol
 
 ---
 
-## `v1.3.0` — Aceleración Heterogénea y Búsqueda Híbrida *(Futuro)*
+## `v1.3.0` — Aceleración Heterogénea y Búsqueda Híbrida *(Completado)*
 
 **Objetivo:** Expandir la detección nativa de aceleradores gráficos no-NVIDIA, incorporar recuperación semántica vectorial y sumar enciclopedias ZIM.
 
-- [ ] **Detección GPU AMD e Intel (`core/hw-probe`):** Consulta nativa de VRAM dedicada/compartida vía DXGI en Windows y `/sys/class/drm` (`sysfs`) en Linux.
-- [ ] **Búsqueda Híbrida (`sqlite-vec`):** Fusión de ranking léxico (`FTS5` BM25) y similitud vectorial local con migración controlada a `SCHEMA_VERSION = 2`.
-- [ ] **Integración Opcional de Kiwix (`plugins/kiwix`):** Supervisión portable de `kiwix-serve` para lectura offline de archivos `.zim` (Wikipedia médica, Wikibooks, cartografía básica).
+- [x] **Detección GPU AMD e Intel (`core/hw-probe` y `core/tier-selector`):** Consulta nativa de VRAM dedicada/compartida vía DXGI en Windows y `/sys/class/drm` (`sysfs`) en Linux, con escalado anti-OOM en Vulkan.
+- [x] **Búsqueda Híbrida (`SCHEMA_VERSION = 2`):** Fusión de ranking léxico (`FTS5` BM25) y similitud coseno sobre vectores locales de `256` dimensiones (`Reciprocal Rank Fusion`) con migración automática `v1 -> v2` y retrocompatibilidad `open_read_only` con bases `v1`.
+- [x] **Integración Opcional de Kiwix (`plugins/kiwix` y `packages/launcher`):** Supervisión portable de `kiwix-serve` (`127.0.0.1:8082`) y proxy inverso `/api/kiwix/{*path}` para lectura offline de archivos `.zim` (Wikipedia médica, Wikibooks, cartografía básica).

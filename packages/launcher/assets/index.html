@@ -1111,17 +1111,17 @@
       </div>
 
       <div class="card">
-        <div class="card-title">Biblioteca Documental (SQLite FTS5)</div>
+        <div class="card-title">Biblioteca Documental (SQLite Híbrido)</div>
         <div class="kv-list">
           <span class="kv-key">Estado Índice</span>
           <span id="rag-state-text" class="kv-val">—</span>
-          <span class="kv-key">Modo Sin IA</span>
+          <span class="kv-key">Motor Búsqueda</span>
           <span id="rag-noai-text" class="kv-val">—</span>
           <span class="kv-key">Archivo SQLite</span>
           <span id="rag-db-path" class="kv-val">—</span>
         </div>
         <div class="reason-text">
-          Apertura en modo solo lectura (compatible con USBs protegidos contra escritura).
+          Apertura en modo solo lectura (retrocompatible con esquemas SQLite v1 y v2).
         </div>
       </div>
     </section>
@@ -1153,7 +1153,7 @@
     <!-- Pestaña 1: Búsqueda Instantánea (Sin IA) -->
     <section id="pane-search" class="workspace-pane active" role="tabpanel">
       <div class="pane-toolbar">
-        <span>Consulta directa SQLite FTS5 tolerante a tildes · 0 % inferencia generativa · Citas clickeables al documento original.</span>
+        <span>Búsqueda Híbrida RRF (SQLite FTS5 + Vectores 256-d) tolerante a tildes y errores de tipeo · 0 % inferencia LLM · Citas clickeables.</span>
       </div>
 
       <div class="quick-chips-bar" aria-label="Consultas rápidas de emergencia">
@@ -1173,6 +1173,10 @@
           placeholder="Ej.: potabilizacion agua altura, torniquete arterial, nudo ballestrinque..."
           required
         >
+        <select id="search-mode" class="search-limit" aria-label="Modo de recuperación documental">
+          <option value="hybrid" selected>Híbrido (FTS5 + Vector)</option>
+          <option value="fts">Solo FTS5</option>
+        </select>
         <select id="search-limit" class="search-limit" aria-label="Cantidad máxima de resultados">
           <option value="6" selected>Top 6</option>
           <option value="12">Top 12</option>
@@ -1316,6 +1320,7 @@
 
       const searchForm = document.getElementById('search-form');
       const searchInput = document.getElementById('search-input');
+      const searchModeSelect = document.getElementById('search-mode');
       const searchLimit = document.getElementById('search-limit');
       const searchBtn = document.getElementById('search-btn');
       const searchResultsEl = document.getElementById('search-results');
@@ -1687,7 +1692,7 @@
         }
       }
 
-      function renderAlerts(engineStatus, ragStatus) {
+      function renderAlerts(engineStatus, ragStatus, schemaVersion, hybridAvailable) {
         const warnings = [];
 
         if (engineStatus === 'Running') {
@@ -1698,7 +1703,7 @@
           engineBadgeEl.className = 'badge missing';
           engineBadgeEl.textContent = 'MOTOR LLM · SIN ACTIVOS';
           warnings.push(
-            '<div><strong>Motor LLM no iniciado (MissingAssets):</strong> La búsqueda FTS5 sin IA sigue disponible. Para habilitar el chat generativo ubicá:</div>' +
+            '<div><strong>Motor LLM no iniciado (MissingAssets):</strong> La búsqueda híbrida/FTS5 sin IA sigue disponible. Para habilitar el chat generativo ubicá:</div>' +
             '<code>Motor: ' + escapeHtml(info.expected_engine) + '</code>' +
             '<code>Modelo: ' + escapeHtml(info.expected_model) + '</code>'
           );
@@ -1713,9 +1718,15 @@
 
         if (ragStatus && ragStatus.Ready) {
           ragBadgeEl.className = 'badge running';
-          ragBadgeEl.textContent = 'BIBLIOTECA FTS5 · LISTA';
-          document.getElementById('rag-state-text').textContent = 'Solo lectura (Ready)';
-          document.getElementById('rag-noai-text').textContent = 'Habilitado (0 % IA)';
+          const verLabel = schemaVersion ? ('v' + schemaVersion) : 'RO';
+          ragBadgeEl.textContent = hybridAvailable
+            ? ('BIBLIOTECA HÍBRIDA · ' + verLabel)
+            : ('BIBLIOTECA FTS5 · ' + verLabel);
+          document.getElementById('rag-state-text').textContent =
+            'Solo lectura (Esquema ' + verLabel + ')';
+          document.getElementById('rag-noai-text').textContent = hybridAvailable
+            ? 'Híbrido RRF (FTS5 + Vector 256d)'
+            : 'Léxico FTS5 (0 % IA)';
           document.getElementById('rag-db-path').textContent = ragStatus.Ready.db_path;
         } else if (ragStatus && ragStatus.MissingDb) {
           const expectedDb = ragStatus.MissingDb.expected_db;
@@ -1926,7 +1937,12 @@
           document.getElementById('plan-reason').textContent = plan.reason;
 
           renderKiwixState(data.kiwix_status);
-          renderAlerts(data.engine_status, data.rag_status);
+          renderAlerts(
+            data.engine_status,
+            data.rag_status,
+            data.rag_schema_version,
+            Boolean(data.hybrid_search_available)
+          );
         } catch (err) {
           engineBadgeEl.className = 'badge error';
           engineBadgeEl.textContent = 'SIN CONEXIÓN LOCAL';
@@ -1939,12 +1955,20 @@
         await Promise.all([loadLanInfo(), loadStatus(), loadModels(), loadTelemetry()]);
       }
 
-      async function runInstantSearch(query, limit) {
+      async function runInstantSearch(query, limit, mode) {
+        const activeMode = mode === 'fts' ? 'fts' : 'hybrid';
         searchBtn.disabled = true;
-        searchResultsEl.innerHTML = '<div class="empty-hint" style="text-align:center;">Buscando en índice SQLite FTS5...</div>';
+        searchResultsEl.innerHTML =
+          '<div class="empty-hint" style="text-align:center;">Buscando en índice local (' +
+          (activeMode === 'hybrid' ? 'Híbrido FTS5 + Vector' : 'Solo FTS5') +
+          ')...</div>';
 
         try {
-          const params = new URLSearchParams({ q: query, limit: String(limit) });
+          const params = new URLSearchParams({
+            q: query,
+            limit: String(limit),
+            mode: activeMode
+          });
           const res = await fetch('/api/search?' + params.toString());
           if (res.status === 401) {
             showPinOverlay('Ingresá el PIN para consultar la biblioteca en red local.');
@@ -1981,8 +2005,10 @@
 
             const meta = document.createElement('span');
             meta.className = 'result-meta';
-            const scoreVal = typeof item.score === 'number' ? item.score.toFixed(2) : '0.00';
-            meta.textContent = item.rel_path + ' · BM25: ' + scoreVal;
+            const scoreLabel = activeMode === 'hybrid'
+              ? ('RRF: ' + (typeof item.score === 'number' ? item.score.toFixed(4) : '0.0000'))
+              : ('BM25: ' + (typeof item.score === 'number' ? item.score.toFixed(2) : '0.00'));
+            meta.textContent = item.rel_path + ' · ' + scoreLabel;
 
             header.appendChild(citeLink);
             header.appendChild(meta);
@@ -2255,7 +2281,7 @@
           if (!preset || searchBtn.disabled) return;
           searchInput.value = preset;
           switchTab('search');
-          runInstantSearch(preset, Number(searchLimit.value) || 6);
+          runInstantSearch(preset, Number(searchLimit.value) || 6, searchModeSelect.value);
         });
       });
 
@@ -2263,7 +2289,7 @@
         ev.preventDefault();
         const q = searchInput.value.trim();
         if (!q || searchBtn.disabled) return;
-        runInstantSearch(q, Number(searchLimit.value) || 6);
+        runInstantSearch(q, Number(searchLimit.value) || 6, searchModeSelect.value);
       });
 
       chatForm.addEventListener('submit', function (ev) {
