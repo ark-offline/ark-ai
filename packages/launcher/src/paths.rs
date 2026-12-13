@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use tier_selector::{ComputeBackend, ExecutionPlan};
+use tier_selector::{ComputeBackend, DEFAULT_ENGINE, ExecutionPlan};
 
 /// Rutas esperadas en el medio portable para inferencia local, catálogo de modelos, biblioteca RAG y Kiwix.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,27 +29,112 @@ pub fn backend_dir_name(backend: ComputeBackend) -> &'static str {
     }
 }
 
+/// Normaliza el identificador del motor declarado en `catalog.toml` (`"llama-cpp"` por defecto).
+pub fn normalize_engine_name(raw_engine: Option<&str>) -> String {
+    match raw_engine.map(str::trim) {
+        None | Some("") => DEFAULT_ENGINE.to_string(),
+        Some(name) => {
+            let lower = name.to_ascii_lowercase();
+            if lower == "llama.cpp" || lower == "llama_cpp" || lower == "llama-server" {
+                DEFAULT_ENGINE.to_string()
+            } else {
+                lower
+            }
+        }
+    }
+}
+
+/// Verifica que un identificador de motor sea un segmento simple libre de *path traversal*.
+pub fn is_safe_engine_identifier(engine: &str) -> bool {
+    !engine.is_empty()
+        && engine != "."
+        && engine != ".."
+        && !engine.contains("..")
+        && !engine.contains('/')
+        && !engine.contains('\\')
+        && !engine.contains(':')
+        && !engine.contains('\0')
+}
+
+/// Devuelve la lista priorizada de rutas candidatas para un motor (`"llama-cpp"`, `"strata"`, etc.),
+/// preservando 100 % de retrocompatibilidad con `engines/<backend>/llama-server[.exe]` y `engines/llama-server[.exe]`.
+pub fn candidate_engine_binaries_for_os(
+    base_dir: &Path,
+    engine_name: &str,
+    backend: ComputeBackend,
+    is_windows: bool,
+) -> Vec<PathBuf> {
+    let normalized = normalize_engine_name(Some(engine_name));
+    let engines_root = base_dir.join("engines");
+    let backend_sub = backend_dir_name(backend);
+
+    if !is_safe_engine_identifier(&normalized) {
+        return vec![engines_root.join("__invalid_engine__")];
+    }
+
+    if normalized == DEFAULT_ENGINE {
+        let bin = if is_windows {
+            "llama-server.exe"
+        } else {
+            "llama-server"
+        };
+        vec![
+            engines_root.join(backend_sub).join(bin),
+            engines_root.join("llama-cpp").join(backend_sub).join(bin),
+            engines_root.join("llama-cpp").join(bin),
+            engines_root.join(bin),
+        ]
+    } else {
+        let bin = if is_windows {
+            format!("{normalized}.exe")
+        } else {
+            normalized.clone()
+        };
+        vec![
+            engines_root.join(&normalized).join(&bin),
+            engines_root.join(&normalized).join(backend_sub).join(&bin),
+            engines_root.join(&bin),
+        ]
+    }
+}
+
+/// Resuelve la ruta al binario del motor solicitado (`"llama-cpp"`, `"strata"`, etc.) para un SO dado.
+/// Si alguno de los candidatos portables existe en disco lo devuelve; de lo contrario retorna la ruta
+/// canónica primaria esperada para informar diagnósticos precisos sin fallar.
+pub fn resolve_engine_binary_for_os(
+    base_dir: &Path,
+    engine_name: &str,
+    backend: ComputeBackend,
+    is_windows: bool,
+) -> PathBuf {
+    let candidates = candidate_engine_binaries_for_os(base_dir, engine_name, backend, is_windows);
+    for candidate in &candidates {
+        if candidate.is_file() {
+            return candidate.clone();
+        }
+    }
+    candidates
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| base_dir.join("engines").join("llama-server"))
+}
+
+/// Resuelve la ruta al binario del motor solicitado en el SO anfitrión.
+pub fn resolve_engine_binary(
+    base_dir: &Path,
+    engine_name: &str,
+    backend: ComputeBackend,
+) -> PathBuf {
+    resolve_engine_binary_for_os(base_dir, engine_name, backend, cfg!(target_os = "windows"))
+}
+
 /// Resuelve la ruta al ejecutable `llama-server` correspondiente a `backend` para un SO dado.
 pub fn engine_binary_for_backend_os(
     base_dir: &Path,
     backend: ComputeBackend,
     is_windows: bool,
 ) -> PathBuf {
-    let binary_name = if is_windows {
-        "llama-server.exe"
-    } else {
-        "llama-server"
-    };
-
-    base_dir
-        .join("engines")
-        .join(backend_dir_name(backend))
-        .join(binary_name)
-}
-
-/// Resuelve la ruta al ejecutable `llama-server` correspondiente a `backend` en el SO anfitrión.
-pub fn engine_binary_for_backend(base_dir: &Path, backend: ComputeBackend) -> PathBuf {
-    engine_binary_for_backend_os(base_dir, backend, cfg!(target_os = "windows"))
+    resolve_engine_binary_for_os(base_dir, DEFAULT_ENGINE, backend, is_windows)
 }
 
 /// Resuelve la ruta portable esperada para el binario opcional `kiwix-serve` según el SO.
@@ -260,5 +345,107 @@ mod tests {
             base_dir.join("plugins").join("kiwix").join("kiwix-serve")
         );
         assert_eq!(unix_paths.zim_dir, base_dir.join("biblioteca").join("zim"));
+    }
+
+    #[test]
+    fn resolves_multi_engine_strata_and_llama_cpp_with_backward_compatibility() {
+        use std::fs;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let tmp_root = std::env::temp_dir().join(format!(
+            "ark_multi_engine_paths_{}_{}",
+            std::process::id(),
+            nanos
+        ));
+
+        // 1) Sin archivos en disco: devuelve rutas primarias esperadas para llama-cpp y strata
+        assert_eq!(
+            resolve_engine_binary_for_os(&tmp_root, "strata", ComputeBackend::Cuda, true),
+            tmp_root.join("engines").join("strata").join("strata.exe")
+        );
+        assert_eq!(
+            resolve_engine_binary_for_os(&tmp_root, "strata", ComputeBackend::Vulkan, false),
+            tmp_root.join("engines").join("strata").join("strata")
+        );
+        assert_eq!(
+            resolve_engine_binary_for_os(&tmp_root, "llama-cpp", ComputeBackend::Cuda, true),
+            tmp_root
+                .join("engines")
+                .join("cuda")
+                .join("llama-server.exe")
+        );
+
+        // 2) Layout nuevo `engines/llama-cpp/llama-server.exe` se autodescubre si no existe `engines/cuda/`
+        let llama_sub = tmp_root.join("engines").join("llama-cpp");
+        fs::create_dir_all(&llama_sub).unwrap();
+        let llama_bin = llama_sub.join("llama-server.exe");
+        fs::write(&llama_bin, b"DUMMY_LLAMA_CPP").unwrap();
+        assert_eq!(
+            resolve_engine_binary_for_os(&tmp_root, "llama-cpp", ComputeBackend::Cuda, true),
+            llama_bin
+        );
+
+        // 3) Layout legacy `engines/llama-server` en raíz de engines/ también mantiene retrocompatibilidad
+        let _ = fs::remove_file(&llama_bin);
+        let legacy_flat = tmp_root.join("engines").join("llama-server");
+        fs::write(&legacy_flat, b"DUMMY_LEGACY").unwrap();
+        assert_eq!(
+            resolve_engine_binary_for_os(&tmp_root, "llama-cpp", ComputeBackend::CpuAvx2, false),
+            legacy_flat
+        );
+
+        // 4) Layout `engines/strata/strata` se resuelve limpiamente
+        let strata_dir = tmp_root.join("engines").join("strata");
+        fs::create_dir_all(&strata_dir).unwrap();
+        let strata_bin = strata_dir.join("strata");
+        fs::write(&strata_bin, b"DUMMY_STRATA").unwrap();
+        assert_eq!(
+            resolve_engine_binary_for_os(&tmp_root, "strata", ComputeBackend::Vulkan, false),
+            strata_bin
+        );
+
+        let _ = fs::remove_dir_all(&tmp_root);
+    }
+
+    #[test]
+    fn strata_engine_identifiers_are_normalized_and_traversal_is_rejected() {
+        assert_eq!(normalize_engine_name(None), "llama-cpp");
+        assert_eq!(normalize_engine_name(Some("  ")), "llama-cpp");
+        assert_eq!(normalize_engine_name(Some("llama.cpp")), "llama-cpp");
+        assert_eq!(normalize_engine_name(Some("Strata")), "strata");
+
+        assert!(is_safe_engine_identifier("strata"));
+        for bad in [
+            "",
+            ".",
+            "..",
+            "../strata",
+            "engines/strata",
+            "a\\b",
+            "C:strata",
+        ] {
+            assert!(!is_safe_engine_identifier(bad), "{bad}");
+        }
+
+        let base = Path::new("usb_root");
+        let candidates =
+            candidate_engine_binaries_for_os(base, "Strata", ComputeBackend::Cuda, true);
+        assert_eq!(
+            candidates.first(),
+            Some(&base.join("engines").join("strata").join("strata.exe"))
+        );
+        assert!(
+            candidates
+                .iter()
+                .all(|c| c.starts_with(base.join("engines")))
+        );
+
+        let rejected =
+            resolve_engine_binary_for_os(base, "../../evil", ComputeBackend::CpuAvx2, false);
+        assert_eq!(rejected, base.join("engines").join("__invalid_engine__"));
     }
 }

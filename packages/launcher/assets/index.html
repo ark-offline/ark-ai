@@ -174,6 +174,25 @@
       color: var(--ablit-text);
     }
 
+    .badge.engine {
+      background: var(--accent-dim);
+      border-color: var(--accent);
+      color: var(--accent);
+      text-transform: lowercase;
+    }
+
+    .badge.engine.engine-missing {
+      background: var(--warn-bg);
+      border-color: var(--warn-border);
+      color: var(--warn-text);
+    }
+
+    .model-engine-warning {
+      margin-top: 0.35rem;
+      font-size: 0.78rem;
+      color: var(--warn-text);
+    }
+
     main {
       max-width: 1180px;
       width: 100%;
@@ -1801,8 +1820,27 @@
             infoDiv.appendChild(nameDiv);
             infoDiv.appendChild(metaDiv);
 
+            const engineName = evalItem.engine || entry.engine || 'llama-cpp';
+            const engineMissing = evalItem.engine_available === false;
+            if (engineMissing) {
+              const warnDiv = document.createElement('div');
+              warnDiv.className = 'model-engine-warning';
+              warnDiv.textContent =
+                'Falta el binario del motor ' + engineName + ' en engines/' +
+                (engineName === 'llama-cpp' ? '<backend>/llama-server' : engineName + '/' + engineName) +
+                ' (la búsqueda sin IA sigue disponible).';
+              infoDiv.appendChild(warnDiv);
+            }
+
             const badgesDiv = document.createElement('div');
             badgesDiv.className = 'model-badges';
+            const engBadge = document.createElement('span');
+            engBadge.className = 'badge engine' + (engineMissing ? ' engine-missing' : '');
+            engBadge.textContent = engineName + (engineMissing ? ' · sin binario' : '');
+            engBadge.title = engineMissing
+              ? 'Binario del motor ausente en el medio portable'
+              : 'Motor local de inferencia';
+            badgesDiv.appendChild(engBadge);
             if (entry.abliterated) {
               const abBadge = document.createElement('span');
               abBadge.className = 'badge abliterated';
@@ -1833,6 +1871,9 @@
               switchBtn.disabled = true;
             } else if (isIncompatible) {
               switchBtn.textContent = 'No soportado';
+              switchBtn.disabled = true;
+            } else if (engineMissing) {
+              switchBtn.textContent = 'Sin motor';
               switchBtn.disabled = true;
             } else {
               switchBtn.textContent = 'Cambiar';

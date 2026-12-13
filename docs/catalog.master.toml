@@ -1,0 +1,128 @@
+# ==============================================================================
+# Catálogo Maestro Multi-Motor — `ark-ai` v1.4.0 (`docs/catalog.master.toml`)
+# ==============================================================================
+# Plantilla de referencia organizada por tier de hardware y tamaño de memoria USB.
+# Copiá (o filtrá con `usb-builder`) las entradas que entren en tu medio y ubicá
+# el resultado como `<usb>/models/catalog.toml`.
+#
+# Campos Multi-Engine (v1.4.0):
+#   - `engine`: motor local compatible con OpenAI que sirve el modelo.
+#       * `"llama-cpp"` (por defecto si se omite) -> `engines/<backend>/llama-server[.exe]`
+#                                                  o `engines/llama-cpp/llama-server[.exe]`
+#       * `"strata"`                              -> `engines/strata/strata[.exe]`
+#     Todo motor se lanza exclusivamente en `127.0.0.1:8081` (política `00-offline-strict`).
+#   - `mmproj`: proyector multimodal opcional (visión) ubicado también en `models/`.
+#
+# Los tamaños (`size_mb`) y requisitos de RAM/VRAM son estimaciones para
+# cuantizaciones Q4_K_M; validalos contra los archivos reales antes de cada release.
+# Ningún peso se descarga desde `launcher`: toda descarga ocurre en fase de build.
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# Tier 1 · USB 16 GB — Emergencia / ultrabooks y equipos sin GPU dedicada
+# ------------------------------------------------------------------------------
+[[models]]
+filename = "qwen3.8-flash-next-sc117.gguf"
+display_name = "Qwen 3.8 Flash Next SC117 (Abliterated · Strata)"
+family = "Qwen"
+abliterated = true
+specialty = "Respuesta ultrarrápida en CPU, triaje y resúmenes RAG servidos por Strata"
+size_mb = 2600
+min_ram_mb = 6144
+recommended_vram_mb = 4096
+context_size = 8192
+engine = "strata"
+
+[[models]]
+filename = "nemotron-3.5-bolt-q4_k_m.gguf"
+display_name = "Nemotron 3.5 Bolt (Q4_K_M)"
+family = "Nemotron"
+abliterated = false
+specialty = "Asistente compacto de baja latencia para instrucciones y procedimientos"
+size_mb = 2450
+min_ram_mb = 6144
+recommended_vram_mb = 3072
+context_size = 8192
+engine = "llama-cpp"
+
+# ------------------------------------------------------------------------------
+# Tier 2 · USB 32 GB — Estándar / 8-16 GB RAM o GPUs de 6-8 GB VRAM
+# ------------------------------------------------------------------------------
+[[models]]
+filename = "llama-3.1-8b-instruct-abliterated-q4_k_m.gguf"
+display_name = "Llama 3.1 8B Instruct (Abliterated · Q4_K_M)"
+family = "Llama"
+abliterated = true
+specialty = "Primeros auxilios, mecánica y síntesis RAG equilibrada sin rechazos espurios"
+size_mb = 4920
+min_ram_mb = 8192
+recommended_vram_mb = 6144
+context_size = 8192
+engine = "llama-cpp"
+
+[[models]]
+filename = "qwen3-vl-8b-instruct-abliterated-q4_k_m.gguf"
+display_name = "Qwen3-VL 8B Instruct (Abliterated · Visión · Q4_K_M)"
+family = "Qwen"
+abliterated = true
+specialty = "Visión: lectura de esquemas, etiquetas, placas de datos y fotos de campo"
+size_mb = 5030
+min_ram_mb = 10240
+recommended_vram_mb = 8192
+context_size = 8192
+engine = "llama-cpp"
+mmproj = "mmproj-qwen3-vl-8b-instruct-f16.gguf"
+
+# ------------------------------------------------------------------------------
+# Tier 3 · USB 64 GB — Alta capacidad / >= 12 GB VRAM o >= 24 GB RAM + AVX2
+# ------------------------------------------------------------------------------
+[[models]]
+filename = "gemma-4-12b-it-heretic-q4_k_m.gguf"
+display_name = "Gemma 4 12B IT (Heretic · Q4_K_M)"
+family = "Gemma"
+abliterated = true
+specialty = "Química práctica, electricidad y razonamiento técnico detallado"
+size_mb = 7300
+min_ram_mb = 12288
+recommended_vram_mb = 10240
+context_size = 8192
+engine = "llama-cpp"
+
+[[models]]
+filename = "glm-4.7-flash-heretic-q4_k_m.gguf"
+display_name = "GLM 4.7 Flash (Heretic · MoE · Q4_K_M)"
+family = "GLM"
+abliterated = true
+specialty = "MoE ágil para código, diagnóstico y planificación de reparaciones"
+size_mb = 18200
+min_ram_mb = 24576
+recommended_vram_mb = 12288
+context_size = 8192
+engine = "llama-cpp"
+
+# ------------------------------------------------------------------------------
+# Tier 4 · USB 128 GB — Workstation / >= 20 GB VRAM o >= 32 GB RAM
+# ------------------------------------------------------------------------------
+[[models]]
+filename = "qwen3.8-27b-uncensored-q4_k_m.gguf"
+display_name = "Qwen 3.8 27B (Uncensored · Q4_K_M)"
+family = "Qwen"
+abliterated = true
+specialty = "Razonamiento profundo, ingeniería eléctrica/electrónica y redacción técnica"
+size_mb = 16500
+min_ram_mb = 24576
+recommended_vram_mb = 20480
+context_size = 8192
+engine = "llama-cpp"
+
+[[models]]
+filename = "qwen3.6-35b-a3b-moe-abliterated-q4_k_m.gguf"
+display_name = "Qwen 3.6 35B MoE (Abliterated · Q4_K_M)"
+family = "Qwen"
+abliterated = true
+specialty = "MoE de gran conocimiento con offload híbrido CPU/GPU para consultas complejas"
+size_mb = 21000
+min_ram_mb = 32768
+recommended_vram_mb = 16384
+context_size = 8192
+engine = "llama-cpp"

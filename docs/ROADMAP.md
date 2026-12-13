@@ -1,6 +1,6 @@
 # Hoja de Ruta (`ROADMAP`) — `ark-ai`
 
-Esta hoja de ruta registra los hitos completados hasta `v1.0.0` y define la evolución planificada de `ark-ai` desde `v1.1.0` hasta `v1.3.0`, manteniendo siempre las garantías innegociables de **0 % red en runtime**, **cero instalación** y **operación sobre medios de solo lectura**.
+Esta hoja de ruta registra los hitos completados hasta `v1.0.0` y define la evolución planificada de `ark-ai` desde `v1.1.0` hasta `v1.4.0`, manteniendo siempre las garantías innegociables de **0 % red en runtime**, **cero instalación** y **operación sobre medios de solo lectura**.
 
 ---
 
@@ -44,3 +44,18 @@ Esta hoja de ruta registra los hitos completados hasta `v1.0.0` y define la evol
 - [x] **Detección GPU AMD e Intel (`core/hw-probe` y `core/tier-selector`):** Consulta nativa de VRAM dedicada/compartida vía DXGI en Windows y `/sys/class/drm` (`sysfs`) en Linux, con escalado anti-OOM en Vulkan.
 - [x] **Búsqueda Híbrida (`SCHEMA_VERSION = 2`):** Fusión de ranking léxico (`FTS5` BM25) y similitud coseno sobre vectores locales de `256` dimensiones (`Reciprocal Rank Fusion`) con migración automática `v1 -> v2` y retrocompatibilidad `open_read_only` con bases `v1`.
 - [x] **Integración Opcional de Kiwix (`plugins/kiwix` y `packages/launcher`):** Supervisión portable de `kiwix-serve` (`127.0.0.1:8082`) y proxy inverso `/api/kiwix/{*path}` para lectura offline de archivos `.zim` (Wikipedia médica, Wikibooks, cartografía básica).
+
+---
+
+## `v1.4.0` — Multi-Engine y API Compatible con OpenAI *(En progreso)*
+
+**Objetivo:** Desacoplar el launcher de un único motor de inferencia, permitir motores alternativos portables (`strata`) por modelo y exponer una API local compatible con OpenAI para clientes de terceros, sin romper las garantías offline.
+
+- [x] **Catálogo Multi-Engine (`core/tier-selector`):** Campos opcionales `engine` (`"llama-cpp"` por defecto, `"strata"`) y `mmproj` (proyector multimodal) en `catalog.toml`, con `parse_catalog_toml` público.
+- [x] **Resolución portable de motores (`packages/launcher/src/paths.rs`):** `engines/<engine>/<engine>[.exe]` con retrocompatibilidad total para `engines/<backend>/llama-server[.exe]`, `engines/llama-cpp/` y `engines/llama-server[.exe]`, y rechazo de identificadores con *path traversal*.
+- [x] **Supervisor multi-motor (`packages/launcher/src/engine.rs`):** Hot-swap entre `llama-cpp` y `strata` siempre ligado a `127.0.0.1:8081`, con degradación limpia a `MissingAssets` si falta el binario.
+- [x] **API local OpenAI-compatible:** `GET /v1/models` y `POST /v1/chat/completions` (proxy transparente JSON/SSE hacia el motor activo, protegido por PIN en `--lan` y serializado por el `Semaphore` de inferencia; `503` limpio sin motor).
+- [x] **`GET /api/models` enriquecido:** Campos `engine` y `engine_available` por modelo, con badge de motor y aviso de binario faltante en el selector web.
+- [x] **Catálogo maestro (`docs/catalog.master.toml`):** Modelos organizados por tier y tamaño de USB (16/32/64/128 GB), incluyendo `Qwen 3.8 Flash Next SC117` sobre `strata`.
+- [ ] Empaquetado de `engines/strata/` y filtrado del catálogo maestro por capacidad de USB en `packages/usb-builder`.
+- [ ] Mediciones reales por motor y tier (arranque en frío, RAM/VRAM, tokens/s) publicadas en `README.md`.

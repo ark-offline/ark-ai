@@ -38,6 +38,26 @@ pub struct ModelCatalogEntry {
     pub recommended_vram_mb: u64,
     #[serde(default)]
     pub context_size: Option<u32>,
+    /// Motor local que sirve este modelo (`"llama-cpp"` por defecto, `"strata"` u otro motor
+    /// compatible con OpenAI ubicado en `engines/<engine>/`).
+    #[serde(default)]
+    pub engine: Option<String>,
+    /// Nombre de archivo opcional del proyector multimodal (`mmproj`) ubicado en `/models/`.
+    #[serde(default)]
+    pub mmproj: Option<String>,
+}
+
+/// Motor por defecto cuando una entrada del catálogo no declara `engine`.
+pub const DEFAULT_ENGINE: &str = "llama-cpp";
+
+impl ModelCatalogEntry {
+    /// Devuelve el motor efectivo de la entrada (`"llama-cpp"` si no fue declarado o está vacío).
+    pub fn engine_name(&self) -> &str {
+        match self.engine.as_deref().map(str::trim) {
+            Some(name) if !name.is_empty() => name,
+            _ => DEFAULT_ENGINE,
+        }
+    }
 }
 
 fn default_family() -> String {
@@ -61,6 +81,12 @@ pub struct ModelEvaluation {
 struct CatalogFile {
     #[serde(default)]
     models: Vec<ModelCatalogEntry>,
+}
+
+/// Parsea el contenido TOML de un catálogo de modelos (`catalog.toml` o `catalog.master.toml`).
+pub fn parse_catalog_toml(raw_toml: &str) -> Result<Vec<ModelCatalogEntry>, toml::de::Error> {
+    let parsed: CatalogFile = toml::from_str(raw_toml)?;
+    Ok(parsed.models)
 }
 
 /// Evalúa dinámicamente si un modelo puede ejecutarse de forma `Optimal`, `Partial` o `Incompatible`
@@ -453,6 +479,8 @@ fn infer_entry_from_filename(filename: &str, disk_size_mb: u64) -> ModelCatalogE
         min_ram_mb,
         recommended_vram_mb,
         context_size: None,
+        engine: None,
+        mmproj: None,
     }
 }
 
@@ -489,4 +517,79 @@ fn estimate_partial_gpu_layers(vram_mb: u64, model_size_mb: u64) -> u32 {
     let safe_model_size = model_size_mb.max(1);
     let estimated = (usable_vram.saturating_mul(36)) / safe_model_size;
     u32::try_from(estimated.clamp(8, 32)).unwrap_or(22)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MASTER_CATALOG_TOML: &str = include_str!("../../../docs/catalog.master.toml");
+
+    #[test]
+    fn master_catalog_parses_with_multi_engine_fields_and_safe_filenames() {
+        let entries = parse_catalog_toml(MASTER_CATALOG_TOML).unwrap();
+        assert_eq!(entries.len(), 8);
+
+        let expected_names = [
+            "Qwen 3.8 Flash Next SC117",
+            "Nemotron 3.5 Bolt",
+            "Llama 3.1 8B",
+            "Qwen3-VL 8B",
+            "Gemma 4 12B",
+            "GLM 4.7 Flash",
+            "Qwen 3.8 27B",
+            "Qwen 3.6 35B MoE",
+        ];
+        for name in expected_names {
+            assert!(
+                entries.iter().any(|e| e.display_name.contains(name)),
+                "falta `{name}` en catalog.master.toml"
+            );
+        }
+
+        let strata = entries
+            .iter()
+            .find(|e| e.display_name.contains("Qwen 3.8 Flash Next SC117"))
+            .unwrap();
+        assert_eq!(strata.engine_name(), "strata");
+        assert!(strata.abliterated);
+
+        let vl = entries
+            .iter()
+            .find(|e| e.display_name.contains("Qwen3-VL 8B"))
+            .unwrap();
+        assert!(vl.mmproj.as_deref().is_some_and(|m| m.ends_with(".gguf")));
+
+        for entry in &entries {
+            assert!(entry.filename.ends_with(".gguf"), "{}", entry.filename);
+            assert!(!entry.filename.contains(['/', '\\', ':']));
+            assert!(!entry.filename.contains(".."));
+            assert!(matches!(entry.engine_name(), "llama-cpp" | "strata"));
+            assert!(entry.size_mb > 0 && entry.min_ram_mb >= entry.size_mb);
+            assert!(entry.context_size.is_some());
+        }
+
+        // Organización por tier/tamaño de USB: los requisitos de RAM nunca decrecen.
+        let rams: Vec<u64> = entries.iter().map(|e| e.min_ram_mb).collect();
+        assert!(rams.windows(2).all(|w| w[0] <= w[1]));
+    }
+
+    #[test]
+    fn engine_name_defaults_to_llama_cpp_when_missing_or_blank() {
+        let parsed = parse_catalog_toml(
+            r#"
+[[models]]
+filename = "a.gguf"
+display_name = "A"
+
+[[models]]
+filename = "b.gguf"
+display_name = "B"
+engine = "  "
+"#,
+        )
+        .unwrap();
+        assert!(parsed.iter().all(|e| e.engine_name() == DEFAULT_ENGINE));
+        assert!(parsed.iter().all(|e| e.mmproj.is_none()));
+    }
 }

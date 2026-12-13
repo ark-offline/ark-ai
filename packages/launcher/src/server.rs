@@ -6,23 +6,30 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
+use axum::body::{Body, Bytes};
 use axum::extract::{ConnectInfo, Path as AxumPath, Query, Request, State};
 use axum::http::{Extensions, HeaderMap, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use futures_util::StreamExt;
 use hw_probe::{HardwareProfile, MemoryTelemetry, probe_memory_fast};
 use rag_engine::{KnowledgeBase, SearchResult, format_rag_context};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tier_selector::{ExecutionPlan, ModelCompatibility, ModelEvaluation, discover_models};
+use tier_selector::{
+    ComputeBackend, DEFAULT_ENGINE, ExecutionPlan, ModelCompatibility, ModelEvaluation,
+    discover_models,
+};
 use tokio::sync::{Mutex as AsyncMutex, Semaphore};
 
 use crate::engine::{EngineStatus, EngineSupervisor, LLAMA_SERVER_PORT};
 use crate::kiwix::{KIWIX_SERVER_PORT, KiwixStatus, KiwixSupervisor};
 use crate::lan::{LanRuntimeConfig, constant_time_eq};
-use crate::paths::RuntimePaths;
+use crate::paths::{
+    RuntimePaths, is_safe_engine_identifier, normalize_engine_name, resolve_engine_binary,
+};
 use crate::sse::{QueueWaitGuard, spawn_llama_sse_proxy, sse_single_error};
 
 /// Interfaz web 100 % autocontenida embebida en el ejecutable.
@@ -226,11 +233,40 @@ pub struct PinAuthRequest {
     pub pin: String,
 }
 
+/// Modelo listado en `GET /api/models`: evaluación por hardware + motor requerido y disponibilidad
+/// de su binario portable en `engines/` (los campos de [`ModelEvaluation`] se aplanan en el JSON).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelListing {
+    #[serde(flatten)]
+    pub evaluation: ModelEvaluation,
+    /// Motor normalizado que sirve el modelo (`"llama-cpp"` por defecto, `"strata"`, etc.).
+    pub engine: String,
+    /// `true` si el binario del motor existe en el medio portable.
+    pub engine_available: bool,
+}
+
 /// Respuesta de `GET /api/models`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelsResponse {
     pub active_model: Option<String>,
-    pub models: Vec<ModelEvaluation>,
+    pub models: Vec<ModelListing>,
+}
+
+/// Verifica si el binario del motor `engine` existe en el medio portable para `backend`,
+/// respetando el binario inicial configurado en `RuntimePaths` para `llama-cpp`.
+pub fn engine_binary_available(
+    paths: &RuntimePaths,
+    engine: &str,
+    backend: ComputeBackend,
+) -> bool {
+    let normalized = normalize_engine_name(Some(engine));
+    if !is_safe_engine_identifier(&normalized) {
+        return false;
+    }
+    if normalized == DEFAULT_ENGINE && paths.engine_binary.is_file() {
+        return true;
+    }
+    resolve_engine_binary(&paths.base_dir, &normalized, backend).is_file()
 }
 
 /// Cuerpo recibido en `POST /api/engine/switch`.
@@ -389,6 +425,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/kiwix/{*path}", get(proxy_kiwix))
         .route("/api/chat", post(post_chat))
         .route("/api/chat/stream", post(post_chat_stream))
+        .route("/v1/models", get(get_openai_models))
+        .route("/v1/chat/completions", post(post_openai_chat_completions))
         .route_layer(middleware::from_fn_with_state(
             Arc::clone(&state),
             lan_pin_auth_middleware,
@@ -589,7 +627,19 @@ async fn get_status(State(state): State<Arc<AppState>>) -> Json<StatusResponse> 
 }
 
 async fn get_models(State(state): State<Arc<AppState>>) -> Json<ModelsResponse> {
-    let models = discover_models(&state.runtime_paths.models_dir, &state.hardware);
+    let models = discover_models(&state.runtime_paths.models_dir, &state.hardware)
+        .into_iter()
+        .map(|evaluation| {
+            let engine = normalize_engine_name(evaluation.entry.engine.as_deref());
+            let engine_available =
+                engine_binary_available(&state.runtime_paths, &engine, evaluation.plan.backend);
+            ModelListing {
+                evaluation,
+                engine,
+                engine_available,
+            }
+        })
+        .collect();
     let active_model = {
         let mut sup = state.supervisor.lock().await;
         sup.active_model()
@@ -599,6 +649,173 @@ async fn get_models(State(state): State<Arc<AppState>>) -> Json<ModelsResponse> 
         active_model,
         models,
     })
+}
+
+/// Construye un error con forma compatible con la API de OpenAI (`{"error": {...}}`).
+fn openai_error_response(status: StatusCode, message: String, error_type: &str) -> Response {
+    (
+        status,
+        Json(json!({
+            "error": {
+                "message": message,
+                "type": error_type,
+                "code": status.as_u16()
+            }
+        })),
+    )
+        .into_response()
+}
+
+/// `GET /v1/models`: listado OpenAI-compatible de los `.gguf` detectados en `models/`.
+async fn get_openai_models(State(state): State<Arc<AppState>>) -> Json<Value> {
+    let data: Vec<Value> = discover_models(&state.runtime_paths.models_dir, &state.hardware)
+        .into_iter()
+        .map(|m| {
+            json!({
+                "id": m.entry.filename,
+                "object": "model",
+                "owned_by": "ark-ai"
+            })
+        })
+        .collect();
+
+    Json(json!({
+        "object": "list",
+        "data": data
+    }))
+}
+
+/// `POST /v1/chat/completions`: proxy transparente hacia el motor activo en
+/// `127.0.0.1:8081/v1/chat/completions` (JSON o SSE con `"stream": true`), serializado por el
+/// `Semaphore` de inferencia. Devuelve `503` limpio si el motor no está activo.
+async fn post_openai_chat_completions(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
+    let payload: Value = match serde_json::from_slice(&body) {
+        Ok(v @ Value::Object(_)) => v,
+        Ok(_) => {
+            return openai_error_response(
+                StatusCode::BAD_REQUEST,
+                "El cuerpo de la solicitud debe ser un objeto JSON.".to_string(),
+                "invalid_request_error",
+            );
+        }
+        Err(err) => {
+            return openai_error_response(
+                StatusCode::BAD_REQUEST,
+                format!("JSON inválido en la solicitud: {err}"),
+                "invalid_request_error",
+            );
+        }
+    };
+    let wants_stream = payload
+        .get("stream")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+
+    let (current_status, active_engine) = {
+        let mut sup = state.supervisor.lock().await;
+        (sup.status(), sup.active_engine().to_string())
+    };
+
+    match current_status {
+        EngineStatus::Running => {}
+        EngineStatus::MissingAssets {
+            expected_engine,
+            expected_model,
+        } => {
+            return openai_error_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!(
+                    "Motor `{active_engine}` no activo (MissingAssets): ubicá el motor en `{expected_engine}` y el modelo en `{expected_model}`."
+                ),
+                "engine_unavailable",
+            );
+        }
+        EngineStatus::Error(detail) => {
+            return openai_error_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!("Motor `{active_engine}` no disponible: {detail}"),
+                "engine_unavailable",
+            );
+        }
+    }
+
+    let inference_permit = match Arc::clone(&state.inference_semaphore).try_acquire_owned() {
+        Ok(permit) => permit,
+        Err(_) => {
+            let (mut wait_guard, _pos) = QueueWaitGuard::enter(Arc::clone(&state.waiting_in_queue));
+            let acquired = Arc::clone(&state.inference_semaphore).acquire_owned().await;
+            wait_guard.finish();
+            match acquired {
+                Ok(permit) => permit,
+                Err(_) => {
+                    return openai_error_response(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "Cola de inferencia cerrada.".to_string(),
+                        "engine_unavailable",
+                    );
+                }
+            }
+        }
+    };
+
+    let upstream = match state
+        .http_client
+        .post(&state.engine_chat_url)
+        .header("content-type", "application/json")
+        .body(body)
+        .send()
+        .await
+    {
+        Ok(resp) => resp,
+        Err(err) => {
+            return openai_error_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!(
+                    "No se pudo conectar con el motor `{active_engine}` en 127.0.0.1:{LLAMA_SERVER_PORT} (puede estar cargando el modelo en memoria): {err}"
+                ),
+                "engine_unavailable",
+            );
+        }
+    };
+
+    let status =
+        StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    let upstream_content_type = upstream
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+
+    if wants_stream && status.is_success() {
+        let content_type = upstream_content_type.unwrap_or_else(|| "text/event-stream".to_string());
+        // El permiso del Semaphore viaja dentro del stream y se libera al finalizar o cortar el cliente.
+        let byte_stream = upstream.bytes_stream().map(move |chunk| {
+            let _held_permit = &inference_permit;
+            chunk
+        });
+        return (
+            status,
+            [
+                (header::CONTENT_TYPE, content_type),
+                (header::CACHE_CONTROL, "no-cache".to_string()),
+            ],
+            Body::from_stream(byte_stream),
+        )
+            .into_response();
+    }
+
+    let content_type = upstream_content_type.unwrap_or_else(|| "application/json".to_string());
+    match upstream.bytes().await {
+        Ok(bytes) => {
+            drop(inference_permit);
+            (status, [(header::CONTENT_TYPE, content_type)], bytes).into_response()
+        }
+        Err(err) => openai_error_response(
+            StatusCode::BAD_GATEWAY,
+            format!("Respuesta inválida desde el motor `{active_engine}`: {err}"),
+            "upstream_error",
+        ),
+    }
 }
 
 async fn post_engine_switch(
@@ -1619,10 +1836,12 @@ context_size = 4096
         assert_eq!(models_body.active_model, None);
         assert_eq!(models_body.models.len(), 1);
         assert_eq!(
-            models_body.models[0].entry.filename,
+            models_body.models[0].evaluation.entry.filename,
             "qwen2.5-3b-abliterated.gguf"
         );
-        assert!(models_body.models[0].entry.abliterated);
+        assert!(models_body.models[0].evaluation.entry.abliterated);
+        assert_eq!(models_body.models[0].engine, "llama-cpp");
+        assert!(!models_body.models[0].engine_available);
 
         let traversal_res = client
             .post(format!("{base_url}/api/engine/switch"))
@@ -2283,5 +2502,360 @@ context_size = 4096
 
         server_handle.abort();
         mock_handle.abort();
+    }
+
+    async fn spawn_test_app(state: Arc<AppState>) -> (SocketAddr, tokio::task::JoinHandle<()>) {
+        let app = build_router(state);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            let _ = axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await;
+        });
+        (addr, handle)
+    }
+
+    #[tokio::test]
+    async fn openai_v1_models_lists_gguf_and_api_models_reports_strata_engine_availability() {
+        let tmp = TempTestDir::new("openai_v1_models");
+        let models_dir = tmp.path.join("models");
+        fs::create_dir_all(&models_dir).unwrap();
+        fs::write(
+            models_dir.join("catalog.toml"),
+            r#"
+[[models]]
+filename = "qwen3.8-flash-next-sc117.gguf"
+display_name = "Qwen 3.8 Flash Next SC117"
+abliterated = true
+size_mb = 1
+min_ram_mb = 1024
+recommended_vram_mb = 512
+engine = "strata"
+
+[[models]]
+filename = "llama-3.1-8b-abliterated.gguf"
+display_name = "Llama 3.1 8B Abliterated"
+size_mb = 1
+min_ram_mb = 1024
+recommended_vram_mb = 512
+"#,
+        )
+        .unwrap();
+        fs::write(models_dir.join("qwen3.8-flash-next-sc117.gguf"), [0u8; 64]).unwrap();
+        fs::write(models_dir.join("llama-3.1-8b-abliterated.gguf"), [0u8; 64]).unwrap();
+
+        // Solo el binario de `strata` está presente en el medio portable.
+        let strata_dir = tmp.path.join("engines").join("strata");
+        fs::create_dir_all(&strata_dir).unwrap();
+        let strata_bin = if cfg!(target_os = "windows") {
+            "strata.exe"
+        } else {
+            "strata"
+        };
+        fs::write(strata_dir.join(strata_bin), b"DUMMY").unwrap();
+
+        let (hw, plan) = dummy_hw_and_plan();
+        let paths = dummy_paths(&tmp.path);
+        let supervisor = Arc::new(AsyncMutex::new(EngineSupervisor::spawn_or_degrade(
+            &paths, &plan,
+        )));
+        let kiwix_sup = dummy_kiwix(&paths);
+        let state = Arc::new(
+            AppState::new(
+                hw,
+                paths,
+                supervisor,
+                kiwix_sup,
+                None,
+                RagStatus::MissingDb {
+                    expected_db: "none".to_string(),
+                },
+                default_local_lan_cfg(),
+            )
+            .unwrap(),
+        );
+        let (addr, server_handle) = spawn_test_app(state).await;
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+        let v1_res = client
+            .get(format!("http://{addr}/v1/models"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(v1_res.status(), reqwest::StatusCode::OK);
+        let v1_json: Value = v1_res.json().await.unwrap();
+        assert_eq!(v1_json["object"], "list");
+        let data = v1_json["data"].as_array().unwrap();
+        assert_eq!(data.len(), 2);
+        let mut ids: Vec<&str> = data.iter().filter_map(|m| m["id"].as_str()).collect();
+        ids.sort_unstable();
+        assert_eq!(
+            ids,
+            vec![
+                "llama-3.1-8b-abliterated.gguf",
+                "qwen3.8-flash-next-sc117.gguf"
+            ]
+        );
+        assert!(
+            data.iter()
+                .all(|m| m["object"] == "model" && m["owned_by"] == "ark-ai")
+        );
+
+        let api_res = client
+            .get(format!("http://{addr}/api/models"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(api_res.status(), reqwest::StatusCode::OK);
+        let raw: Value = api_res.json().await.unwrap();
+        // Retrocompatibilidad: la evaluación sigue aplanada (`entry`, `plan`, ...) junto a `engine`.
+        assert!(raw["models"][0]["entry"]["filename"].is_string());
+        let body: ModelsResponse = serde_json::from_value(raw).unwrap();
+        let strata = body
+            .models
+            .iter()
+            .find(|m| m.evaluation.entry.filename == "qwen3.8-flash-next-sc117.gguf")
+            .unwrap();
+        assert_eq!(strata.engine, "strata");
+        assert!(strata.engine_available);
+        let llama = body
+            .models
+            .iter()
+            .find(|m| m.evaluation.entry.filename == "llama-3.1-8b-abliterated.gguf")
+            .unwrap();
+        assert_eq!(llama.engine, "llama-cpp");
+        assert!(!llama.engine_available);
+
+        server_handle.abort();
+    }
+
+    #[tokio::test]
+    async fn openai_chat_completions_returns_clean_503_without_engine() {
+        let (hw, plan) = dummy_hw_and_plan();
+        let paths = dummy_paths(Path::new("__openai_no_engine_test__"));
+        let supervisor = Arc::new(AsyncMutex::new(EngineSupervisor::spawn_or_degrade(
+            &paths, &plan,
+        )));
+        let kiwix_sup = dummy_kiwix(&paths);
+        let state = Arc::new(
+            AppState::new(
+                hw,
+                paths,
+                supervisor,
+                kiwix_sup,
+                None,
+                RagStatus::MissingDb {
+                    expected_db: "none".to_string(),
+                },
+                default_local_lan_cfg(),
+            )
+            .unwrap(),
+        );
+        let (addr, server_handle) = spawn_test_app(Arc::clone(&state)).await;
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+        for stream in [false, true] {
+            let res = client
+                .post(format!("http://{addr}/v1/chat/completions"))
+                .json(&json!({
+                    "model": "tier2-standard.gguf",
+                    "stream": stream,
+                    "messages": [{ "role": "user", "content": "Hola" }]
+                }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(res.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
+            let body: Value = res.json().await.unwrap();
+            assert_eq!(body["error"]["type"], "engine_unavailable");
+            assert!(
+                body["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("MissingAssets")
+            );
+        }
+
+        let bad_res = client
+            .post(format!("http://{addr}/v1/chat/completions"))
+            .header("content-type", "application/json")
+            .body("[1, 2, 3]")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad_res.status(), reqwest::StatusCode::BAD_REQUEST);
+
+        // El permiso del Semaphore no queda retenido tras las respuestas 503.
+        assert_eq!(state.inference_semaphore.available_permits(), 1);
+
+        server_handle.abort();
+    }
+
+    #[tokio::test]
+    async fn openai_chat_completions_proxies_json_and_sse_transparently_through_semaphore() {
+        let mock_engine = Router::new().route(
+            "/v1/chat/completions",
+            post(|Json(body): Json<Value>| async move {
+                if body["stream"].as_bool().unwrap_or(false) {
+                    (
+                        StatusCode::OK,
+                        [(header::CONTENT_TYPE, "text/event-stream")],
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"Hola\"}}]}\n\ndata: [DONE]\n\n"
+                            .to_string(),
+                    )
+                } else {
+                    (
+                        StatusCode::OK,
+                        [(header::CONTENT_TYPE, "application/json")],
+                        json!({
+                            "object": "chat.completion",
+                            "model": body["model"],
+                            "choices": [{ "message": { "role": "assistant", "content": "Hola" } }]
+                        })
+                        .to_string(),
+                    )
+                }
+            }),
+        );
+        let mock_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mock_addr = mock_listener.local_addr().unwrap();
+        let mock_handle = tokio::spawn(async move {
+            let _ = axum::serve(mock_listener, mock_engine).await;
+        });
+
+        let (hw, plan) = dummy_hw_and_plan();
+        let paths = dummy_paths(Path::new("__openai_proxy_test__"));
+        let supervisor = Arc::new(AsyncMutex::new(EngineSupervisor::new_running_for_test(
+            plan,
+        )));
+        let kiwix_sup = dummy_kiwix(&paths);
+        let mut state_inner = AppState::new(
+            hw,
+            paths,
+            supervisor,
+            kiwix_sup,
+            None,
+            RagStatus::MissingDb {
+                expected_db: "none".to_string(),
+            },
+            default_local_lan_cfg(),
+        )
+        .unwrap();
+        state_inner.engine_chat_url = format!("http://{mock_addr}/v1/chat/completions");
+        let state = Arc::new(state_inner);
+        let (addr, server_handle) = spawn_test_app(Arc::clone(&state)).await;
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+        let json_res = client
+            .post(format!("http://{addr}/v1/chat/completions"))
+            .json(&json!({
+                "model": "tier2-standard.gguf",
+                "messages": [{ "role": "user", "content": "Hola" }]
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(json_res.status(), reqwest::StatusCode::OK);
+        let json_body: Value = json_res.json().await.unwrap();
+        assert_eq!(json_body["model"], "tier2-standard.gguf");
+        assert_eq!(json_body["choices"][0]["message"]["content"], "Hola");
+
+        let sse_res = client
+            .post(format!("http://{addr}/v1/chat/completions"))
+            .json(&json!({
+                "model": "tier2-standard.gguf",
+                "stream": true,
+                "messages": [{ "role": "user", "content": "Hola" }]
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(sse_res.status(), reqwest::StatusCode::OK);
+        assert!(
+            sse_res
+                .headers()
+                .get("content-type")
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|ct| ct.starts_with("text/event-stream"))
+        );
+        let sse_text = sse_res.text().await.unwrap();
+        assert!(sse_text.contains("\"content\":\"Hola\""));
+        assert!(sse_text.contains("data: [DONE]"));
+
+        // Tras completar el stream el permiso de inferencia vuelve al Semaphore.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(state.inference_semaphore.available_permits(), 1);
+
+        server_handle.abort();
+        mock_handle.abort();
+    }
+
+    #[tokio::test]
+    async fn openai_endpoints_require_pin_for_remote_lan_clients() {
+        let (hw, plan) = dummy_hw_and_plan();
+        let paths = dummy_paths(Path::new("__openai_lan_pin_test__"));
+        let supervisor = Arc::new(AsyncMutex::new(EngineSupervisor::spawn_or_degrade(
+            &paths, &plan,
+        )));
+        let kiwix_sup = dummy_kiwix(&paths);
+        let lan_cfg = LanRuntimeConfig {
+            lan_enabled: true,
+            lan_url: None,
+            qr_svg: None,
+            pin: Some("123456".to_string()),
+            session_token: Some("token-de-prueba".to_string()),
+        };
+        let state = Arc::new(
+            AppState::new(
+                hw,
+                paths,
+                supervisor,
+                kiwix_sup,
+                None,
+                RagStatus::MissingDb {
+                    expected_db: "none".to_string(),
+                },
+                lan_cfg,
+            )
+            .unwrap(),
+        );
+
+        // Simula un cliente remoto de la LAN inyectando un `ConnectInfo` no loopback.
+        let remote: SocketAddr = "192.168.1.50:5555".parse().unwrap();
+        let app = build_router(state).layer(Extension(ConnectInfo(remote)));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+        let models_res = client
+            .get(format!("http://{addr}/v1/models"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(models_res.status(), reqwest::StatusCode::UNAUTHORIZED);
+
+        let chat_res = client
+            .post(format!("http://{addr}/v1/chat/completions"))
+            .json(&json!({ "messages": [{ "role": "user", "content": "Hola" }] }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(chat_res.status(), reqwest::StatusCode::UNAUTHORIZED);
+
+        let authed_res = client
+            .get(format!("http://{addr}/v1/models"))
+            .header("cookie", format!("{SESSION_COOKIE_NAME}=token-de-prueba"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(authed_res.status(), reqwest::StatusCode::OK);
+
+        server_handle.abort();
     }
 }

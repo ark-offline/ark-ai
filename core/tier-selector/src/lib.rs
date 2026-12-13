@@ -6,8 +6,8 @@
 mod catalog;
 
 pub use catalog::{
-    ModelCatalogEntry, ModelCompatibility, ModelEvaluation, discover_models,
-    evaluate_model_for_hardware,
+    DEFAULT_ENGINE, ModelCatalogEntry, ModelCompatibility, ModelEvaluation, discover_models,
+    evaluate_model_for_hardware, parse_catalog_toml,
 };
 
 use hw_probe::{GpuInfo, GpuVendor, HardwareProfile};
@@ -552,6 +552,8 @@ mod tests {
             min_ram_mb: 3_072,
             recommended_vram_mb: 2_048,
             context_size: Some(4096),
+            engine: None,
+            mmproj: None,
         };
         let eval_opt = evaluate_model_for_hardware(&gtx_1650_host, &small_entry);
         assert_eq!(eval_opt.compatibility, ModelCompatibility::Optimal);
@@ -570,6 +572,8 @@ mod tests {
             min_ram_mb: 8_192,
             recommended_vram_mb: 6_144,
             context_size: Some(8192),
+            engine: None,
+            mmproj: None,
         };
         let eval_partial = evaluate_model_for_hardware(&gtx_1650_host, &medium_entry);
         assert_eq!(eval_partial.compatibility, ModelCompatibility::Partial);
@@ -588,6 +592,8 @@ mod tests {
             min_ram_mb: 49_152,
             recommended_vram_mb: 48_000,
             context_size: None,
+            engine: None,
+            mmproj: None,
         };
         let eval_incomp = evaluate_model_for_hardware(&gtx_1650_host, &huge_entry);
         assert_eq!(eval_incomp.compatibility, ModelCompatibility::Incompatible);
@@ -771,6 +777,8 @@ context_size = 4096
             min_ram_mb: 8_192,
             recommended_vram_mb: 6_144,
             context_size: Some(8192),
+            engine: None,
+            mmproj: None,
         };
 
         // En AMD 4 GB VRAM -> Partial con offload híbrido anti-OOM en Vulkan
