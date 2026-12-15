@@ -1,0 +1,186 @@
+# `ark-ai` (`v1.4.0`)
+
+> **Kit portable de IA y conocimiento de supervivencia 100 % offline en Rust, con arquitectura Multi-Engine (`llama-cpp` + `strata`), API local OpenAI-compatible (`/v1/chat/completions`), visión multimodal (`mmproj`), personas tácticas offline, autodetección nativa de GPUs NVIDIA/AMD/Intel, búsqueda híbrida (`FTS5` + vectorial local), Kiwix (`.zim`), Modo Servidor LAN con QR offline y 0 % dependencias de red en runtime.**
+
+**[English](../README.md)** | **Español**
+
+[![CI](https://github.com/JuanIgnacioChiappa/ark-ai/actions/workflows/ci.yml/badge.svg)](../.github/workflows/ci.yml)
+[![Release](https://github.com/JuanIgnacioChiappa/ark-ai/actions/workflows/release.yml/badge.svg)](../.github/workflows/release.yml)
+[![Version: 1.4.0](https://img.shields.io/badge/version-1.4.0-success.svg)](../CHANGELOG.md)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](../LICENSE)
+
+---
+
+## Propuesta de Valor
+
+Cuando cae la infraestructura eléctrica o de telecomunicaciones, las soluciones de IA basadas en la nube o en contenedores pesados dejan de ser útiles. **`ark-ai`** transforma una memoria USB, tarjeta SD o SSD externo en una estación autónoma de consulta documental crítica:
+
+- **100 % Offline en Runtime:** Cero conexiones salientes, cero CDNs, cero Google Fonts, cero telemetría. Diseñado para entornos *air-gapped* sobre `127.0.0.1`.
+- **Cero Instalación en el Host:** Ejecución portable sin permisos de Administrador, sin modificar el Registro de Windows ni depender de `sqlite3.dll` / `libsqlite3.so` externas (`rusqlite` compilado estáticamente en modo `bundled`).
+- **Arsenal Multi-Modelo Abliterado con Hot-Swap (`v1.1.0`):** Escanea `models/catalog.toml` y cualquier `*.gguf` presente en el USB, evalúa automáticamente su compatibilidad frente al hardware actual (`Optimal`, `Partial` con offload híbrido anti-OOM o `Incompatible`) y permite cambiar de modelo y perfil de prompt en caliente sin reiniciar `launcher`.
+- **Streaming SSE en Vivo y Telemetría Instantánea (`v1.1.0`):** Transmisión de tokens en tiempo real con botón **Detener** (`AbortController`) que corta al instante el cómputo en `llama-server`, más telemetría en vivo de `tokens/s`, `TTFT (ms)` y RAM libre.
+- **Modo Servidor LAN Colaborativo y Visor PDF (`v1.2.0`):** Con `--lan`, comparte la estación con teléfonos y tablets en la misma red local sin Internet mediante código **QR en SVG 100 % offline**, protección por PIN de 6 dígitos (manteniendo `llama-server` aislado en `127.0.0.1:8081`), cola de inferencia ordenada (`tokio::sync::Semaphore`), citas PDF clickeables que abren la página exacta (`GET /api/docs/{*path}#page=X`), chips de emergencia a 1 clic y exportación de sesiones a `.md`.
+- **GPUs AMD/Intel, Búsqueda Híbrida `v2` y Kiwix Opcional (`v1.3.0`):**
+  - **Detección GPU Multi-Fabricante:** Enumeración nativa en `< 5 ms` vía Win32 DXGI en Windows y `/sys/class/drm` (`sysfs`) en Linux para GPUs AMD, Intel y NVIDIA, ajustando `-ngl` sobre Vulkan con precisión anti-OOM.
+  - **Búsqueda Híbrida (`SCHEMA_VERSION = 2`):** Combina `SQLite FTS5` (`BM25`) + similitud coseno sobre vectores locales normalizados L2 de `256` dimensiones mediante **Reciprocal Rank Fusion (RRF)** para recuperar manuales incluso con errores de tipeo.
+  - **Enciclopedia Offline Kiwix (`.zim`):** Si detecta `plugins/kiwix/kiwix-serve[.exe]` y `biblioteca/zim/*.zim`, levanta `kiwix-serve` aislado en `127.0.0.1:8082` y lo expone en `/api/kiwix/` (con soporte LAN protegido por PIN).
+- **Multi-Engine, API OpenAI Transparente, Visión `mmproj`, Personas y Plugins Aislados (`v1.4.0`):**
+  - **Multi-Engine (`llama-cpp` + `strata`):** Cada entrada de `models/catalog.toml` puede declarar `engine = "llama-cpp"` o `"strata"`. `launcher` resuelve `engines/<engine>/<engine>[.exe]` manteniendo retrocompatibilidad con `engines/<backend>/llama-server[.exe]`, muestra el badge del motor y su disponibilidad en `GET /api/models` y ejecuta hot-swap siempre confinado a `127.0.0.1:8081`.
+  - **API Local Compatible con OpenAI:** `GET /v1/models` y `POST /v1/chat/completions` (proxy transparente JSON y SSE `"stream": true` hacia `127.0.0.1:8081` con `connect_timeout` de `15 s` sin corte por duración total de stream), protegidos por PIN en `--lan`, serializados por el `Semaphore` de inferencia y con respuesta `503` limpia cuando no hay motor activo.
+  - **Visión Multimodal (`mmproj`) y Adjunto de Imágenes:** Valida proyectores `mmproj = "<archivo.gguf>"` dentro de `models/` (degradando con aviso a solo texto si falta), acepta `image_data_url` (`data:image/`, máx. ~5 MiB) en `/api/chat` y `/api/chat/stream` y ofrece botón **Adjuntar imagen** 100 % client-side (`FileReader.readAsDataURL`) en la UI embebida.
+  - **Selector de 4 Personas Tácticas Offline:** `Supervivencia RAG` (`strict_rag`), `Técnico / Código` (`code_engineer`), `Médico de campo` (`field_medical`, con citas estrictas y límites diagnósticos) y `Libre Abliterado` (`free_technical`).
+  - **Catálogo Maestro y Plugins Aislados (`usb-builder`):** Plantilla [`catalog.master.toml`](./catalog.master.toml) organizada por tier/tamaño de USB (16–128 GB), más empaquetado opcional verificado por `SHA-256` para `engines/strata/`, `apps/android/` (sideloading offline como `PrivateLM.apk`) y `plugins/tor/` (opt-in aislado con scripts separados que advierten requerir conexión a red fuera del núcleo offline de `ark-ai`).
+- **Compatible con Medios en Solo Lectura (Write-Protected USB/SD):** `launcher` y `usb-builder verify` abren `knowledge.sqlite` mediante `SQLITE_OPEN_READ_ONLY`, manteniendo retrocompatibilidad estricta con bases `SCHEMA_VERSION = 1` (FTS5 puro) y `SCHEMA_VERSION = 2` (Híbrido).
+- **Degradación Elegante Real (Con o Sin IA):**
+  - **Búsqueda Instantánea (Sin IA):** Búsqueda léxica **SQLite FTS5** tolerante a tildes en español (`~1.14 ms` de latencia) que funciona siempre que exista `knowledge.sqlite`, incluso sin GPU ni modelo `.gguf`.
+  - **Chat con Biblioteca (RAG):** Inyecta evidencia local verificada y exige citas exactas `[Archivo.pdf - pág. X]`.
+
+---
+
+## Inicio Rápido (`v1.4.0`)
+
+### Ejecutar el `launcher` desde código fuente
+
+```bash
+# Compilar y lanzar en modo aislado local (abre automáticamente http://127.0.0.1:8080)
+cargo run --release -p launcher
+
+# Modo Servidor LAN colaborativo (genera PIN de 6 dígitos + QR SVG offline para celulares/tablets)
+cargo run --release -p launcher -- --lan
+
+# Opciones para pruebas locales o entornos sin navegador gráfico
+cargo run --release -p launcher -- --no-browser --port 8089
+```
+
+---
+
+## Armado del USB / SSD Portable (`usb-builder`)
+
+`usb-builder` automatiza la indexación documental, el copiado estructurado de motores (`llama-server`, `strata`), modelos, `catalog.toml`, plugins aislados y APKs Android offline, la creación de scripts plug-and-play y la verificación criptográfica `SHA-256`. Podés partir de las plantillas comentadas en [`manifest.example.toml`](./manifest.example.toml), [`catalog.example.toml`](./catalog.example.toml) y [`catalog.master.toml`](./catalog.master.toml):
+
+```bash
+# 1. Indexar únicamente una carpeta de manuales (.pdf, .md, .txt) hacia SQLite Híbrido (esquema v2: FTS5 + vectores 256d)
+cargo run --release -p usb-builder -- index \
+  --biblioteca ./biblioteca \
+  --db ./rag/knowledge.sqlite
+
+# 2. Ensamblar una distribución USB completa (incluyendo models/catalog.toml y validando SHA-256)
+cargo run --release -p usb-builder -- pack \
+  --manifest docs/manifest.example.toml \
+  --out ./dist/ark-ai-usb
+
+# 3. Auditar en campo (incluso en USB de solo lectura) que ningún archivo se haya corrompido
+cargo run --release -p usb-builder -- verify \
+  --dir ./dist/ark-ai-usb
+```
+
+### Estructura generada en la unidad USB
+
+```text
+<directorio-usb>/
+├── launcher(.exe)                        # Orquestador portable + Multi-Engine + Visión + OpenAI API + LAN (~5.72 MiB)
+├── INICIAR_WINDOWS.bat                   # Arranque aislado 127.0.0.1 en Windows (%~dp0launcher.exe)
+├── iniciar_linux.sh                      # Arranque aislado 127.0.0.1 en Linux (+x)
+├── INICIAR_SERVIDOR_LAN_WINDOWS.bat      # Arranque Modo Servidor LAN + PIN + QR en Windows (--lan)
+├── iniciar_servidor_lan_linux.sh         # Arranque Modo Servidor LAN + PIN + QR en Linux (--lan, +x)
+├── INICIAR_TOR_PORTABLE_WINDOWS.bat      # (Opcional opt-in) Arranque aislado Tor con advertencia de red
+├── iniciar_tor_portable_linux.sh         # (Opcional opt-in) Arranque aislado Tor con advertencia de red (+x)
+├── CHECKSUMS.sha256                      # Manifiesto SHA-256 compatible con usb-builder verify y sha256sum -c
+├── rag/
+│   └── knowledge.sqlite                  # Índice SQLite FTS5 + vectores 256d (SCHEMA_VERSION = 2, retrocompatible v1 RO)
+├── biblioteca/                           # Manuales fuente crudos (.pdf, .md, .txt) + enciclopedias ZIM opcionales
+│   ├── salud/
+│   ├── energia/
+│   └── zim/                              # (Opcional) Archivos *.zim servidos vía Kiwix (/api/kiwix/)
+├── apps/
+│   └── android/                          # (Opcional) APKs offline para sideloading (ej. PrivateLM.apk)
+├── plugins/
+│   ├── kiwix/
+│   │   └── kiwix-serve(.exe)             # (Opcional) Servidor ZIM aislado en 127.0.0.1:8082
+│   └── tor/                              # (Opcional opt-in) Tor Portable aislado fuera del núcleo offline
+├── engines/
+│   ├── <cuda|vulkan|cpu-avx2|cpu-generic|bitnet>/
+│   │   └── llama-server(.exe)            # Motor llama.cpp según el backend seleccionado
+│   └── strata/
+│       └── strata(.exe)                  # (Opcional) Motor alternativo compatible con OpenAI en 127.0.0.1:8081
+└── models/
+    ├── catalog.toml                      # Metadatos multi-modelo (`engine`, `mmproj`, `abliterated`, VRAM/RAM)
+    ├── qwen3.8-flash-next-sc117.gguf     # Tier 1: Ejemplo sobre motor `strata`
+    ├── qwen3-vl-8b-instruct-abliterated-q4_k_m.gguf
+    ├── mmproj-qwen3-vl-8b-instruct-f16.gguf # Proyector multimodal opcional (visión)
+    └── llama-3.1-8b-instruct-abliterated-q4_k_m.gguf
+```
+
+---
+
+## Arquitectura del Workspace
+
+```text
+ark-ai/
+├── core/
+│   ├── hw-probe/        # Autodetección offline de CPU, SIMD, RAM, Vulkan y GPUs NVIDIA/AMD/Intel (DXGI + sysfs)
+│   ├── tier-selector/   # Selección determinista, catálogo multi-modelo y evaluador CUDA/Vulkan anti-OOM
+│   └── rag-engine/      # Motor híbrido SQLite FTS5 + vectores 256d RRF (esquema v2, retrocompatible v1 RO)
+├── packages/
+│   ├── launcher/        # Servidor axum (/api/search hybrid|fts, /api/docs, /api/kiwix, /v1/*, SSE, LAN PIN+QR) + UI
+│   └── usb-builder/     # CLI de indexación, empaquetado USB (modelos, catalog.toml, kiwix, strata, tor, apk) y SHA-256
+├── plugins/
+│   ├── llama-cpp/       # Integración de binarios portables de llama-server
+│   └── kiwix/           # Integración opcional de kiwix-serve portable (127.0.0.1:8082)
+└── docs/
+    ├── README.es.md          # Documentación completa en español
+    ├── HANDOFF.md            # Arquitectura congelada, release flow y evolución futura
+    ├── catalog.example.toml  # Plantilla básica de catálogo multi-modelo
+    ├── catalog.master.toml   # Catálogo maestro Multi-Engine por tier/tamaño USB (16-128 GB)
+    ├── manifest.example.toml # Plantilla declarativa para armar distribuciones USB
+    ├── ROADMAP.md            # Hitos v1.0.0 -> v1.4.0
+    └── IDEAS.md              # Decisiones arquitectónicas y tecnologías descartadas/aprobadas
+```
+
+---
+
+## Mediciones Reales (`v0.1.0` — `v1.4.0`)
+
+Mediciones empíricas obtenidas sobre Windows x86_64 (`rustc 1.99.1`, **AMD Ryzen 5 5600G** `6C/12T` `AVX2` + **AMD Radeon Graphics**, **16,174 MB RAM**, **NVIDIA GeForce GTX 1650 `4,096 MB` VRAM**):
+
+| Versión | Binarios Release (`launcher` / `usb-builder`) | Arranque `launcher` a HTTP 200 | RAM Idle `launcher` (Private / Working Set) | Latencia `GET /api/search` (FTS5) | Capacidades Clave |
+| :---: | :---: | :---: | :---: | :---: | :--- |
+| **`v1.4.0`** | **`5.72 MiB`** (`6.00 MB`) / **`3.10 MiB`** (`3.26 MB`) | *(pendiente medición en frío)* | *(pendiente medición en hardware)* | *(pendiente medición en hardware)* | Multi-Engine (`llama-cpp` + `strata`), API `/v1/*` OpenAI, Visión `mmproj` + `image_data_url`, Personas y plugins aislados Tor/Android |
+| `v1.3.0` | `5.59 MiB` (`5.86 MB`) / `3.06 MiB` (`3.21 MB`) | **1,196 ms** *(con SQLite RO + DXGI + `nvidia-smi`)* | **7.81 MiB** / **21.27 MiB** *(con DB activa)* | **1.14 ms** *(promedio 3 corridas)* | GPUs AMD/Intel (DXGI/`sysfs`), Búsqueda Híbrida RRF (`SCHEMA_VERSION = 2`, retrocompatible `v1` RO) y Kiwix opcional |
+| `v1.2.0` | `5.42 MiB` (`5.69 MB`) / `3.04 MiB` (`3.19 MB`) | `1,196 ms` *(con SQLite RO + `nvidia-smi`)* | `7.81 MiB` / `21.27 MiB` *(con DB activa)* | `1.14 ms` *(promedio 3 corridas)* | Modo Servidor LAN (PIN + QR SVG + cola `Semaphore`), visor PDF `#page=X` y exportar `.md` |
+| `v1.1.0` | `4.63 MiB` (`4.85 MB`) / `2.98 MiB` (`3.13 MB`) | `1,196 ms` *(con SQLite RO + `nvidia-smi`)* | `7.81 MiB` / `21.27 MiB` *(con DB activa)* | `1.14 ms` *(promedio 3 corridas)* | Catálogo multi-modelo, hot-swap, streaming SSE y telemetría |
+| `v1.0.0` | `4.58 MiB` (`4.81 MB`) / `2.98 MiB` (`3.13 MB`) | `1,196 ms` | `7.81 MiB` / `21.27 MiB` | `1.14 ms` | Esquema SQLite `v1` congelado + soporte USB Read-Only |
+| `v0.3.0` | `4.58 MiB` (`4.80 MB`) / `2.98 MiB` (`3.12 MB`) | `1,196 ms` | `7.81 MiB` / `21.27 MiB` | `1.14 ms` | `usb-builder` (`CHECKSUMS.sha256`) + Release CI |
+| `v0.2.0` | `4.58 MiB` (`4.80 MB`) / *(stub)* | `1,196 ms` | `7.81 MiB` / `21.27 MiB` | `1.14 ms` *(2.18 / 0.71 / 0.52 ms)* | Motor RAG `FTS5` + UI dual sin IA |
+| `v0.1.0` | `2.86 MiB` (`3.00 MB`) / *(stub)* | `1,023 ms` | `7.58 MiB` / `17.40 MiB` | N/A | MVP `hw-probe` + `tier-selector` + `launcher` |
+
+---
+
+## Verificación de Calidad (Desarrollo)
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+---
+
+## Documentación Adicional
+
+- [Portada en Inglés (`README.md`)](../README.md)
+- [Documento de Entrega (`HANDOFF.md`)](./HANDOFF.md)
+- [Plantilla de Catálogo Multi-Modelo (`catalog.example.toml`)](./catalog.example.toml)
+- [Catálogo Maestro Multi-Engine (`catalog.master.toml`)](./catalog.master.toml)
+- [Plantilla de Manifiesto USB (`manifest.example.toml`)](./manifest.example.toml)
+- [Hoja de Ruta (`ROADMAP.md`)](./ROADMAP.md)
+- [Decisiones de Diseño (`IDEAS.md`)](./IDEAS.md)
+- [Registro de Cambios (`CHANGELOG.md`)](../CHANGELOG.md)
+- [Gobernanza y Reglas del Proyecto (`AGENTS.md`)](../AGENTS.md)
+- [Política Offline y Anti-Alucinación (`.agents/rules/00-offline-strict.md`)](../.agents/rules/00-offline-strict.md)
+- [Guía de Contribución (`CONTRIBUTING.md`)](../CONTRIBUTING.md)
+- [Política de Seguridad (`SECURITY.md`)](../SECURITY.md)
+
+## Licencia
+
+Distribuido bajo la licencia **Apache License 2.0**. Consultá [`LICENSE`](../LICENSE) y [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) para más detalles.
