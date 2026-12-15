@@ -17,19 +17,33 @@ pub struct PackManifest {
     pub catalog_path: Option<PathBuf>,
     pub kiwix_bin: Option<PathBuf>,
     pub kiwix_sha256: Option<String>,
+    /// Binario opcional del motor `strata` (`engines/strata/strata[.exe]`).
+    pub strata_bin: Option<PathBuf>,
+    pub strata_sha256: Option<String>,
+    /// Directorio opcional de Tor Portable (opt-in aislado fuera del núcleo offline -> `plugins/tor/`).
+    pub tor_dir: Option<PathBuf>,
+    /// Binario opcional de Tor Portable (opt-in aislado -> `plugins/tor/`).
+    pub tor_bin: Option<PathBuf>,
+    pub tor_sha256: Option<String>,
     #[serde(default)]
     pub engines: Vec<EngineAsset>,
     #[serde(default)]
     pub models: Vec<ModelAsset>,
+    /// Lista opcional de paquetes `.apk` Android offline (ej. `PrivateLM.apk` -> `apps/android/`).
+    #[serde(default)]
+    pub android_apks: Vec<AndroidApkAsset>,
 }
 
-/// Motor de inferencia (`llama-server` / `bitnet`) a copiar en `<dest_dir>/engines/<backend>/`.
+/// Motor de inferencia (`llama-server` / `strata` / `bitnet`) a copiar en `<dest_dir>/engines/`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EngineAsset {
     pub backend: String,
     pub source: PathBuf,
     pub sha256: Option<String>,
     pub target_filename: Option<String>,
+    /// Motor lógico opcional (`"llama-cpp"`, `"strata"`). Si se define, ubica el binario en
+    /// `<dest_dir>/engines/<engine>/<backend>/` salvo cuando `backend == engine`.
+    pub engine: Option<String>,
 }
 
 /// Modelo cuantizado `.gguf` a copiar en `<dest_dir>/models/<filename>`.
@@ -38,6 +52,14 @@ pub struct ModelAsset {
     pub filename: String,
     pub source: PathBuf,
     pub sha256: Option<String>,
+}
+
+/// Aplicación Android `.apk` opcional para sideloading 100 % offline en `<dest_dir>/apps/android/`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AndroidApkAsset {
+    pub path: PathBuf,
+    pub sha256: Option<String>,
+    pub filename: Option<String>,
 }
 
 impl PackManifest {
@@ -63,9 +85,21 @@ impl PackManifest {
         if let Some(ref kbin) = parsed.kiwix_bin {
             parsed.kiwix_bin = Some(resolve_against(base_dir, kbin));
         }
+        if let Some(ref sbin) = parsed.strata_bin {
+            parsed.strata_bin = Some(resolve_against(base_dir, sbin));
+        }
+        if let Some(ref tdir) = parsed.tor_dir {
+            parsed.tor_dir = Some(resolve_against(base_dir, tdir));
+        }
+        if let Some(ref tbin) = parsed.tor_bin {
+            parsed.tor_bin = Some(resolve_against(base_dir, tbin));
+        }
 
         for engine in &mut parsed.engines {
             validate_single_segment(&engine.backend, "engines[].backend")?;
+            if let Some(ref engine_name) = engine.engine {
+                validate_single_segment(engine_name, "engines[].engine")?;
+            }
             if let Some(ref target_name) = engine.target_filename {
                 validate_single_segment(target_name, "engines[].target_filename")?;
             }
@@ -75,6 +109,13 @@ impl PackManifest {
         for model in &mut parsed.models {
             validate_single_segment(&model.filename, "models[].filename")?;
             model.source = resolve_against(base_dir, &model.source);
+        }
+
+        for apk in &mut parsed.android_apks {
+            if let Some(ref custom_name) = apk.filename {
+                validate_single_segment(custom_name, "android_apks[].filename")?;
+            }
+            apk.path = resolve_against(base_dir, &apk.path);
         }
 
         Ok(parsed)

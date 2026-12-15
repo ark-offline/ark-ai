@@ -819,7 +819,66 @@
       padding: 0.75rem 1rem;
       display: flex;
       gap: 0.65rem;
+      align-items: flex-end;
       background: var(--bg-panel);
+    }
+
+    .composer-actions {
+      display: flex;
+      align-items: center;
+      gap: 0.45rem;
+      flex-shrink: 0;
+    }
+
+    .image-preview-bar {
+      border-top: 1px solid var(--border);
+      padding: 0.5rem 1rem;
+      background: var(--bg-elevated);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+    }
+
+    .image-preview-bar.hidden {
+      display: none;
+    }
+
+    .image-preview-meta {
+      display: flex;
+      align-items: center;
+      gap: 0.65rem;
+      min-width: 0;
+    }
+
+    .image-preview-thumb {
+      width: 44px;
+      height: 44px;
+      object-fit: cover;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: var(--bg-base);
+      flex-shrink: 0;
+    }
+
+    .image-preview-name {
+      font-family: var(--font-mono);
+      font-size: 0.76rem;
+      color: var(--text-muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .msg-image-thumb {
+      display: block;
+      margin-top: 0.45rem;
+      max-width: 220px;
+      max-height: 160px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      object-fit: contain;
+      background: var(--bg-base);
     }
 
     textarea {
@@ -1047,13 +1106,16 @@
 
       .composer {
         flex-direction: column;
+        align-items: stretch;
         padding: 0.7rem 0.8rem;
       }
 
       .composer-actions {
         width: 100%;
+        flex-wrap: wrap;
       }
 
+      .composer-actions .btn-secondary,
       .composer-actions .btn-primary,
       .composer-actions .btn-stop {
         flex: 1;
@@ -1218,8 +1280,10 @@
           <label class="toggle-label" for="prompt-profile-select">
             <span>Perfil:</span>
             <select id="prompt-profile-select" class="select-inline">
-              <option value="strict_rag" selected>Supervivencia / RAG Estricto</option>
-              <option value="free_technical">Asistente Libre / Técnico</option>
+              <option value="strict_rag" selected>Supervivencia RAG</option>
+              <option value="code_engineer">Técnico / Código</option>
+              <option value="field_medical">Médico de campo</option>
+              <option value="free_technical">Libre Abliterado</option>
             </select>
           </label>
           <label class="toggle-label">
@@ -1240,14 +1304,23 @@
         </div>
       </div>
 
+      <input id="image-file-input" type="file" accept="image/*" class="hidden">
+      <div id="image-preview-bar" class="image-preview-bar hidden" aria-live="polite">
+        <div class="image-preview-meta">
+          <img id="image-preview-thumb" class="image-preview-thumb" alt="Vista previa adjunta">
+          <span id="image-preview-name" class="image-preview-name">Imagen lista</span>
+        </div>
+        <button id="remove-image-btn" class="btn-secondary" type="button">Quitar</button>
+      </div>
+
       <form id="chat-form" class="composer">
         <textarea
           id="prompt-input"
           rows="2"
           placeholder="Escribí una consulta offline (Enter para enviar, Shift+Enter para salto de línea)..."
-          required
         ></textarea>
         <div class="composer-actions">
+          <button id="attach-image-btn" class="btn-secondary" type="button" title="Adjuntar imagen local para modelos con visión (máx. ~5 MiB)">Adjuntar imagen</button>
           <button id="stop-btn" class="btn-stop" type="button">Detener</button>
           <button id="send-btn" class="btn-primary" type="submit">Enviar</button>
         </div>
@@ -1318,9 +1391,18 @@
   <script>
     (function () {
       const SESSION_STORAGE_KEY = 'ark_ai_chat_session_v120';
+      const MAX_IMAGE_DATA_URL_BYTES = 5 * 1024 * 1024;
+      const ALLOWED_PROMPT_PROFILES = [
+        'strict_rag',
+        'code_engineer',
+        'field_medical',
+        'free_technical'
+      ];
       const chatHistory = [];
       const chatSessionEntries = [];
       let activeAbortController = null;
+      let pendingImageDataUrl = null;
+      let pendingImageName = '';
 
       const tabBtnSearch = document.getElementById('tab-btn-search');
       const tabBtnChat = document.getElementById('tab-btn-chat');
@@ -1351,6 +1433,12 @@
       const messagesEl = document.getElementById('messages');
       const chatForm = document.getElementById('chat-form');
       const promptInput = document.getElementById('prompt-input');
+      const attachImageBtn = document.getElementById('attach-image-btn');
+      const imageFileInput = document.getElementById('image-file-input');
+      const imagePreviewBarEl = document.getElementById('image-preview-bar');
+      const imagePreviewThumbEl = document.getElementById('image-preview-thumb');
+      const imagePreviewNameEl = document.getElementById('image-preview-name');
+      const removeImageBtn = document.getElementById('remove-image-btn');
       const sendBtn = document.getElementById('send-btn');
       const stopBtn = document.getElementById('stop-btn');
       const promptProfileSelect = document.getElementById('prompt-profile-select');
@@ -1599,7 +1687,7 @@
           const parsed = JSON.parse(raw);
           if (!parsed || !Array.isArray(parsed.entries) || parsed.entries.length === 0) return;
 
-          if (parsed.prompt_profile === 'strict_rag' || parsed.prompt_profile === 'free_technical') {
+          if (ALLOWED_PROMPT_PROFILES.indexOf(parsed.prompt_profile) !== -1) {
             promptProfileSelect.value = parsed.prompt_profile;
           }
           if (typeof parsed.use_rag === 'boolean') {
@@ -2071,7 +2159,16 @@
         }
       }
 
-      function appendChatMessage(role, content, isError, sources) {
+      function clearPendingImage() {
+        pendingImageDataUrl = null;
+        pendingImageName = '';
+        imageFileInput.value = '';
+        imagePreviewThumbEl.removeAttribute('src');
+        imagePreviewNameEl.textContent = '';
+        imagePreviewBarEl.classList.add('hidden');
+      }
+
+      function appendChatMessage(role, content, isError, sources, imageDataUrl) {
         const wrapper = document.createElement('div');
         wrapper.className = 'msg ' + (isError ? 'error' : role);
 
@@ -2087,6 +2184,14 @@
 
         wrapper.appendChild(roleLabel);
         wrapper.appendChild(body);
+
+        if (imageDataUrl && typeof imageDataUrl === 'string' && imageDataUrl.indexOf('data:image/') === 0) {
+          const thumb = document.createElement('img');
+          thumb.className = 'msg-image-thumb';
+          thumb.src = imageDataUrl;
+          thumb.alt = 'Imagen adjunta localmente';
+          wrapper.appendChild(thumb);
+        }
 
         const sourcesContainer = document.createElement('div');
         wrapper.appendChild(sourcesContainer);
@@ -2143,16 +2248,21 @@
         return { event: eventName, data: dataLines.join('\n') };
       }
 
-      async function sendChatPromptStream(text) {
-        chatHistory.push({ role: 'user', content: text });
-        chatSessionEntries.push({ role: 'user', content: text, sources: null });
+      async function sendChatPromptStream(text, imageDataUrl) {
+        const effectiveText = text || 'Analizá esta imagen.';
+        chatHistory.push({ role: 'user', content: effectiveText });
+        chatSessionEntries.push({
+          role: 'user',
+          content: imageDataUrl ? (effectiveText + '\n[Imagen local adjunta]') : effectiveText,
+          sources: null
+        });
         saveSessionToLocalStorage();
-        appendChatMessage('user', text, false, null);
+        appendChatMessage('user', effectiveText, false, null, imageDataUrl);
 
         activeAbortController = new AbortController();
         setStreamingUiState(true);
 
-        const pending = appendChatMessage('assistant', 'Conectando con motor local...', false, null);
+        const pending = appendChatMessage('assistant', 'Conectando con motor local...', false, null, null);
         let accumulated = '';
         let capturedSources = null;
         let receivedAnyToken = false;
@@ -2219,7 +2329,8 @@
             body: JSON.stringify({
               messages: chatHistory,
               use_rag: useRagCheckbox.checked,
-              prompt_profile: promptProfileSelect.value
+              prompt_profile: promptProfileSelect.value,
+              image_data_url: imageDataUrl || null
             }),
             signal: activeAbortController.signal
           });
@@ -2333,12 +2444,62 @@
         runInstantSearch(q, Number(searchLimit.value) || 6, searchModeSelect.value);
       });
 
+      attachImageBtn.addEventListener('click', function () {
+        if (!sendBtn.disabled) {
+          imageFileInput.click();
+        }
+      });
+
+      removeImageBtn.addEventListener('click', clearPendingImage);
+
+      imageFileInput.addEventListener('change', function () {
+        const file = imageFileInput.files && imageFileInput.files[0];
+        if (!file) return;
+        if (!file.type || file.type.indexOf('image/') !== 0) {
+          appendChatMessage('assistant', 'Solo se admiten archivos de imagen (PNG, JPEG, WebP).', true, null, null);
+          clearPendingImage();
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = function () {
+          const result = typeof reader.result === 'string' ? reader.result : '';
+          if (result.indexOf('data:image/') !== 0) {
+            appendChatMessage('assistant', 'No se pudo codificar la imagen como Data URL local.', true, null, null);
+            clearPendingImage();
+            return;
+          }
+          if (result.length > MAX_IMAGE_DATA_URL_BYTES) {
+            appendChatMessage(
+              'assistant',
+              'La imagen supera el límite seguro de 5 MiB codificada (' + Math.round(result.length / 1024) + ' KiB). Comprimila o elegí una foto más liviana.',
+              true,
+              null,
+              null
+            );
+            clearPendingImage();
+            return;
+          }
+          pendingImageDataUrl = result;
+          pendingImageName = file.name || 'imagen';
+          imagePreviewThumbEl.src = result;
+          imagePreviewNameEl.textContent = pendingImageName + ' (' + Math.max(1, Math.round(result.length / 1024)) + ' KiB)';
+          imagePreviewBarEl.classList.remove('hidden');
+        };
+        reader.onerror = function () {
+          appendChatMessage('assistant', 'Error al leer la imagen local seleccionada.', true, null, null);
+          clearPendingImage();
+        };
+        reader.readAsDataURL(file);
+      });
+
       chatForm.addEventListener('submit', function (ev) {
         ev.preventDefault();
         const text = promptInput.value.trim();
-        if (!text || sendBtn.disabled) return;
+        const imageToSend = pendingImageDataUrl;
+        if ((!text && !imageToSend) || sendBtn.disabled) return;
         promptInput.value = '';
-        sendChatPromptStream(text);
+        clearPendingImage();
+        sendChatPromptStream(text, imageToSend);
       });
 
       promptInput.addEventListener('keydown', function (ev) {

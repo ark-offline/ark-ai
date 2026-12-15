@@ -17,6 +17,8 @@ pub const WINDOWS_BAT_FILENAME: &str = "INICIAR_WINDOWS.bat";
 pub const LINUX_SH_FILENAME: &str = "iniciar_linux.sh";
 pub const WINDOWS_LAN_BAT_FILENAME: &str = "INICIAR_SERVIDOR_LAN_WINDOWS.bat";
 pub const LINUX_LAN_SH_FILENAME: &str = "iniciar_servidor_lan_linux.sh";
+pub const WINDOWS_TOR_BAT_FILENAME: &str = "INICIAR_TOR_PORTABLE_WINDOWS.bat";
+pub const LINUX_TOR_SH_FILENAME: &str = "iniciar_tor_portable_linux.sh";
 
 /// Contenido de `INICIAR_WINDOWS.bat` forzando saltos de línea CRLF (`\r\n`).
 const WINDOWS_BAT_CONTENT: &str = "\
@@ -126,6 +128,60 @@ pub fn run_pack(manifest_path: &Path, out_dir: &Path) -> Result<PackReport> {
         }
     }
 
+    if manifest.strata_sha256.is_some() && manifest.strata_bin.is_none() {
+        bail!("Se definió `strata_sha256` pero falta `strata_bin` en el manifiesto");
+    }
+    if let Some(ref strata_src) = manifest.strata_bin {
+        if !strata_src.is_file() {
+            bail!(
+                "El binario opcional strata_bin `{}` no existe o no es un archivo regular",
+                strata_src.display()
+            );
+        }
+        if let Some(ref expected) = manifest.strata_sha256 {
+            verify_expected_sha256(strata_src, expected, "strata_bin")?;
+        }
+    }
+
+    if manifest.tor_sha256.is_some() && manifest.tor_bin.is_none() {
+        bail!("Se definió `tor_sha256` pero falta `tor_bin` en el manifiesto");
+    }
+    if let Some(ref tor_dir) = manifest.tor_dir
+        && !tor_dir.is_dir()
+    {
+        bail!(
+            "El directorio opcional tor_dir `{}` no existe o no es un directorio",
+            tor_dir.display()
+        );
+    }
+    if let Some(ref tor_bin) = manifest.tor_bin {
+        if !tor_bin.is_file() {
+            bail!(
+                "El binario opcional tor_bin `{}` no existe o no es un archivo regular",
+                tor_bin.display()
+            );
+        }
+        if let Some(ref expected) = manifest.tor_sha256 {
+            verify_expected_sha256(tor_bin, expected, "tor_bin")?;
+        }
+    }
+
+    for apk in &manifest.android_apks {
+        if !apk.path.is_file() {
+            bail!(
+                "El paquete Android `{}` no existe o no es un archivo regular",
+                apk.path.display()
+            );
+        }
+        let apk_name = resolve_apk_target_name(apk)?;
+        if !apk_name.to_ascii_lowercase().ends_with(".apk") {
+            bail!("El paquete Android `{apk_name}` debe tener extensión `.apk`");
+        }
+        if let Some(ref expected) = apk.sha256 {
+            verify_expected_sha256(&apk.path, expected, &format!("android_apk `{apk_name}`"))?;
+        }
+    }
+
     for engine in &manifest.engines {
         if !engine.source.is_file() {
             bail!(
@@ -188,9 +244,12 @@ pub fn run_pack(manifest_path: &Path, out_dir: &Path) -> Result<PackReport> {
     set_executable_if_unix(&launcher_dest)?;
     tracked_files.push(launcher_dest);
 
-    // 4. Copiar motores opcionales
+    // 4. Copiar motores opcionales (`llama-server`, `strata`, `bitnet`)
     for engine in &manifest.engines {
-        let backend_dir = engines_root.join(&engine.backend);
+        let backend_dir = match engine.engine.as_deref() {
+            Some(eng) if eng != engine.backend => engines_root.join(eng).join(&engine.backend),
+            _ => engines_root.join(&engine.backend),
+        };
         fs::create_dir_all(&backend_dir)?;
         let file_name = match engine.target_filename {
             Some(ref custom) => custom.as_str(),
@@ -209,7 +268,25 @@ pub fn run_pack(manifest_path: &Path, out_dir: &Path) -> Result<PackReport> {
             )
         })?;
         set_executable_if_unix(&engine_dest)?;
-        tracked_files.push(engine_dest);
+        push_unique_tracked(&mut tracked_files, engine_dest);
+    }
+
+    if let Some(ref strata_src) = manifest.strata_bin {
+        let strata_dir = engines_root.join("strata");
+        fs::create_dir_all(&strata_dir)
+            .with_context(|| format!("No se pudo crear `{}`", strata_dir.display()))?;
+        let strata_name = strata_src
+            .file_name()
+            .context("Nombre de archivo inválido para `strata_bin`")?;
+        let strata_dest = strata_dir.join(strata_name);
+        fs::copy(strata_src, &strata_dest).with_context(|| {
+            format!(
+                "Error al copiar strata_bin hacia `{}`",
+                strata_dest.display()
+            )
+        })?;
+        set_executable_if_unix(&strata_dest)?;
+        push_unique_tracked(&mut tracked_files, strata_dest);
     }
 
     // 5. Copiar modelos opcionales y catalog.toml (si fue declarado)
@@ -248,7 +325,69 @@ pub fn run_pack(manifest_path: &Path, out_dir: &Path) -> Result<PackReport> {
             format!("Error al copiar kiwix_bin hacia `{}`", kiwix_dest.display())
         })?;
         set_executable_if_unix(&kiwix_dest)?;
-        tracked_files.push(kiwix_dest);
+        push_unique_tracked(&mut tracked_files, kiwix_dest);
+    }
+
+    // 5b. Plugin aislado opt-in Tor Portable (`plugins/tor/`) + scripts separados con advertencia de red
+    if manifest.tor_dir.is_some() || manifest.tor_bin.is_some() {
+        let tor_dest_dir = out_dir.join("plugins").join("tor");
+        fs::create_dir_all(&tor_dest_dir)
+            .with_context(|| format!("No se pudo crear `{}`", tor_dest_dir.display()))?;
+
+        if let Some(ref tor_src_dir) = manifest.tor_dir {
+            let mut copied_from_dir = Vec::new();
+            copy_directory_recursive(tor_src_dir, &tor_dest_dir, &mut copied_from_dir)?;
+            for item in copied_from_dir {
+                push_unique_tracked(&mut tracked_files, item);
+            }
+        }
+
+        let tor_bin_name_opt = if let Some(ref tor_src_bin) = manifest.tor_bin {
+            let bin_name = tor_src_bin
+                .file_name()
+                .and_then(|n| n.to_str())
+                .context("Nombre de archivo inválido para `tor_bin`")?;
+            let tor_bin_dest = tor_dest_dir.join(bin_name);
+            fs::copy(tor_src_bin, &tor_bin_dest).with_context(|| {
+                format!("Error al copiar tor_bin hacia `{}`", tor_bin_dest.display())
+            })?;
+            set_executable_if_unix(&tor_bin_dest)?;
+            push_unique_tracked(&mut tracked_files, tor_bin_dest);
+            Some(bin_name.to_string())
+        } else {
+            None
+        };
+
+        let (win_tor_bat, linux_tor_sh) = build_tor_launcher_scripts(tor_bin_name_opt.as_deref());
+        let win_tor_path = out_dir.join(WINDOWS_TOR_BAT_FILENAME);
+        fs::write(&win_tor_path, win_tor_bat.as_bytes())
+            .with_context(|| format!("Error al escribir `{}`", win_tor_path.display()))?;
+        push_unique_tracked(&mut tracked_files, win_tor_path);
+
+        let linux_tor_path = out_dir.join(LINUX_TOR_SH_FILENAME);
+        fs::write(&linux_tor_path, linux_tor_sh.as_bytes())
+            .with_context(|| format!("Error al escribir `{}`", linux_tor_path.display()))?;
+        set_executable_if_unix(&linux_tor_path)?;
+        push_unique_tracked(&mut tracked_files, linux_tor_path);
+    }
+
+    // 5c. Aplicaciones Android offline para sideloading (`apps/android/`)
+    if !manifest.android_apks.is_empty() {
+        let android_dir = out_dir.join("apps").join("android");
+        fs::create_dir_all(&android_dir)
+            .with_context(|| format!("No se pudo crear `{}`", android_dir.display()))?;
+        for apk in &manifest.android_apks {
+            let apk_name = resolve_apk_target_name(apk)?;
+            let apk_dest = android_dir.join(&apk_name);
+            fs::copy(&apk.path, &apk_dest).with_context(|| {
+                format!(
+                    "Error al copiar APK `{}` hacia `{}`",
+                    apk.path.display(),
+                    apk_dest.display()
+                )
+            })?;
+            push_unique_tracked(&mut tracked_files, apk_dest);
+        }
     }
 
     // 6. Copiar recursivamente biblioteca/
@@ -368,6 +507,48 @@ pub fn run_verify(usb_dir: &Path) -> Result<VerifyReport> {
         verified_files: entries.len(),
         sqlite_checked: db_path,
     })
+}
+
+fn resolve_apk_target_name(apk: &crate::manifest::AndroidApkAsset) -> Result<String> {
+    if let Some(ref custom) = apk.filename {
+        return Ok(custom.clone());
+    }
+    apk.path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(str::to_string)
+        .context("Nombre de archivo inválido para `android_apks[].path`")
+}
+
+fn push_unique_tracked(tracked: &mut Vec<PathBuf>, candidate: PathBuf) {
+    if !tracked.contains(&candidate) {
+        tracked.push(candidate);
+    }
+}
+
+fn build_tor_launcher_scripts(tor_bin_name: Option<&str>) -> (String, String) {
+    let win_target = tor_bin_name.unwrap_or("tor.exe");
+    let unix_target = tor_bin_name.unwrap_or("tor");
+
+    let win_bat = format!(
+        "@echo off\r\n\
+setlocal\r\n\
+echo ============================================================================\r\n\
+echo ADVERTENCIA: Tor Portable REQUIERE CONEXION A RED / INTERNET.\r\n\
+echo Opera COMPLETAMENTE FUERA del nucleo 100%% offline de ark-ai (127.0.0.1).\r\n\
+echo ============================================================================\r\n\
+\"%~dp0plugins\\tor\\{win_target}\" %*\r\n\
+endlocal\r\n"
+    );
+
+    let linux_sh = format!(
+        "#!/usr/bin/env sh\n\
+set -eu\n\
+echo \"ADVERTENCIA: Tor Portable REQUIERE CONEXION A RED / INTERNET y opera completamente fuera del nucleo 100% offline de ark-ai.\"\n\
+exec \"$(dirname \"$0\")/plugins/tor/{unix_target}\" \"$@\"\n"
+    );
+
+    (win_bat, linux_sh)
 }
 
 fn copy_directory_recursive(

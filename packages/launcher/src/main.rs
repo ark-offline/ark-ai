@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use hw_probe::probe_hardware;
-use tier_selector::select_execution_plan;
+use tier_selector::{DEFAULT_ENGINE, discover_models, select_execution_plan};
 use tokio::net::TcpListener;
 use tokio::sync::Mutex as AsyncMutex;
 
@@ -69,9 +69,22 @@ async fn main() -> Result<()> {
         }
     }
 
-    let supervisor = Arc::new(AsyncMutex::new(EngineSupervisor::spawn_or_degrade(
+    let initial_eval = discover_models(&runtime_paths.models_dir, &hardware)
+        .into_iter()
+        .find(|m| m.entry.filename == plan.recommended_model);
+    let (initial_engine, initial_mmproj) = match initial_eval {
+        Some(ref eval) => (
+            eval.entry.engine_name().to_string(),
+            eval.entry.mmproj.clone(),
+        ),
+        None => (DEFAULT_ENGINE.to_string(), None),
+    };
+
+    let supervisor = Arc::new(AsyncMutex::new(EngineSupervisor::start(
         &runtime_paths,
         &plan,
+        &initial_engine,
+        initial_mmproj.as_deref(),
     )));
     let kiwix_supervisor = Arc::new(AsyncMutex::new(KiwixSupervisor::spawn_or_degrade(
         &runtime_paths,

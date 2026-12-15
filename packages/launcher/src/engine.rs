@@ -75,6 +75,7 @@ pub struct EngineSupervisor {
 
 impl EngineSupervisor {
     /// Intenta iniciar el motor por defecto (`llama-cpp`) con los artefactos iniciales; si faltan, degrada a `MissingAssets`.
+    #[cfg(test)]
     pub fn spawn_or_degrade(paths: &RuntimePaths, plan: &ExecutionPlan) -> Self {
         Self::start(paths, plan, DEFAULT_ENGINE, None)
     }
@@ -328,26 +329,61 @@ impl EngineSupervisor {
     }
 }
 
-fn resolve_optional_mmproj(
+/// Resuelve y valida de forma segura un proyector multimodal (`mmproj`) opcional dentro de `models_dir`.
+/// Rechaza cualquier intento de *path traversal* y, si el archivo falta en disco, registra una
+/// advertencia clara para degradar a modo solo texto sin interrumpir el arranque del motor.
+pub fn resolve_optional_mmproj(
     models_dir: &Path,
     mmproj_filename: Option<&str>,
 ) -> Option<std::path::PathBuf> {
     let raw = mmproj_filename?.trim();
-    if raw.is_empty()
+    if raw.is_empty() {
+        return None;
+    }
+
+    if raw == "."
+        || raw == ".."
         || raw.contains("..")
         || raw.contains('/')
         || raw.contains('\\')
         || raw.contains(':')
         || raw.contains('\0')
     {
+        tracing::warn!(
+            mmproj = %raw,
+            "Proyector mmproj rechazado por seguridad (path traversal no permitido); iniciando en modo solo texto"
+        );
         return None;
     }
+
     let candidate = models_dir.join(raw);
-    if candidate.is_file() {
-        Some(candidate)
-    } else {
-        None
+    if !candidate.is_file() {
+        tracing::warn!(
+            mmproj = %raw,
+            expected_path = %candidate.display(),
+            "Proyector mmproj ausente en models/; iniciando motor en modo solo texto"
+        );
+        return None;
     }
+
+    // Validación adicional de contención canónica para bloquear enlaces simbólicos fuera de models/
+    if let (Ok(dir_canon), Ok(cand_canon)) = (models_dir.canonicalize(), candidate.canonicalize())
+        && !cand_canon.starts_with(&dir_canon)
+    {
+        tracing::warn!(
+            mmproj = %raw,
+            resolved_path = %cand_canon.display(),
+            "Proyector mmproj fuera del directorio models/; iniciando en modo solo texto"
+        );
+        return None;
+    }
+
+    tracing::info!(
+        mmproj = %raw,
+        path = %candidate.display(),
+        "Proyector multimodal mmproj validado y habilitado"
+    );
+    Some(candidate)
 }
 
 #[cfg(test)]
@@ -436,5 +472,67 @@ mod tests {
         assert!(vl_args.contains(&"--mmproj".to_string()));
         assert!(vl_args.contains(&"models/mmproj-qwen3-vl-8b-f16.gguf".to_string()));
         assert!(!vl_args.iter().any(|a| a == "0.0.0.0"));
+
+        let strata_vl_args = build_engine_args(
+            "strata",
+            &plan,
+            "models/qwen3-vl-8b.gguf",
+            Some("models/mmproj-qwen3-vl-8b-f16.gguf"),
+            LLAMA_SERVER_PORT,
+        );
+        assert!(strata_vl_args.contains(&"--mmproj".to_string()));
+        assert!(strata_vl_args.contains(&"models/mmproj-qwen3-vl-8b-f16.gguf".to_string()));
+    }
+
+    #[test]
+    fn validates_mmproj_inside_models_dir_rejects_traversal_and_degrades_when_missing() {
+        use std::fs;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("ark_mmproj_test_{}_{}", std::process::id(), nanos));
+        let models_dir = root.join("models");
+        fs::create_dir_all(&models_dir).unwrap();
+
+        let outside = root.join("secret.gguf");
+        fs::write(&outside, b"OUTSIDE").unwrap();
+
+        let valid_mmproj = models_dir.join("mmproj-qwen3-vl-8b-instruct-f16.gguf");
+        fs::write(&valid_mmproj, b"MMPROJ_DATA").unwrap();
+
+        // 1) Válido dentro de models/
+        let resolved =
+            resolve_optional_mmproj(&models_dir, Some("mmproj-qwen3-vl-8b-instruct-f16.gguf"));
+        assert_eq!(resolved, Some(valid_mmproj));
+
+        // 2) Faltante -> degrada a None (solo texto sin fallar)
+        assert_eq!(
+            resolve_optional_mmproj(&models_dir, Some("mmproj-missing.gguf")),
+            None
+        );
+
+        // 3) Rechazo estricto de path traversal
+        for bad in [
+            "../secret.gguf",
+            "..\\secret.gguf",
+            "sub/mmproj.gguf",
+            "C:\\mmproj.gguf",
+            ".",
+            "..",
+            "mmproj\0.gguf",
+            "   ",
+        ] {
+            assert_eq!(
+                resolve_optional_mmproj(&models_dir, Some(bad)),
+                None,
+                "{bad}"
+            );
+        }
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

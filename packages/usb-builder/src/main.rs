@@ -60,8 +60,9 @@ mod tests {
 
     use crate::checksum::compute_file_sha256;
     use crate::packager::{
-        CHECKSUMS_FILENAME, LINUX_LAN_SH_FILENAME, LINUX_SH_FILENAME, WINDOWS_BAT_FILENAME,
-        WINDOWS_LAN_BAT_FILENAME, run_index, run_pack, run_verify,
+        CHECKSUMS_FILENAME, LINUX_LAN_SH_FILENAME, LINUX_SH_FILENAME, LINUX_TOR_SH_FILENAME,
+        WINDOWS_BAT_FILENAME, WINDOWS_LAN_BAT_FILENAME, WINDOWS_TOR_BAT_FILENAME, run_index,
+        run_pack, run_verify,
     };
 
     struct TempUsbTestDir {
@@ -349,5 +350,114 @@ catalog_path = "catalog.toml"
 
         let verify = run_verify(&usb_out).unwrap();
         assert!(verify.verified_files >= 5);
+    }
+
+    #[test]
+    fn pack_and_verify_includes_strata_isolated_tor_and_android_apks_in_checksums() {
+        let tmp = TempUsbTestDir::new("v140_isolated_plugins");
+        let staging = tmp.path.join("staging");
+        let bib = staging.join("biblioteca");
+        let tor_src_dir = staging.join("tor_portable");
+        fs::create_dir_all(&bib).unwrap();
+        fs::create_dir_all(tor_src_dir.join("Data")).unwrap();
+
+        fs::write(staging.join("launcher.exe"), b"LAUNCHER_V140").unwrap();
+        fs::write(bib.join("guia.md"), "Manual de campo verificable.").unwrap();
+
+        let strata_src = staging.join("strata.exe");
+        fs::write(&strata_src, b"STRATA_PORTABLE_BIN").unwrap();
+        let strata_sha = compute_file_sha256(&strata_src).unwrap();
+
+        let tor_bin_src = tor_src_dir.join("tor.exe");
+        fs::write(&tor_bin_src, b"TOR_PORTABLE_BIN").unwrap();
+        fs::write(tor_src_dir.join("Data").join("torrc"), b"SocksPort 9050").unwrap();
+        let tor_sha = compute_file_sha256(&tor_bin_src).unwrap();
+
+        let apk_src = staging.join("PrivateLM.apk");
+        fs::write(&apk_src, b"PK\x03\x04_ANDROID_APK_PAYLOAD").unwrap();
+        let apk_sha = compute_file_sha256(&apk_src).unwrap();
+
+        let manifest_path = staging.join("manifest.toml");
+        let manifest_toml = format!(
+            r#"
+launcher_bin = "launcher.exe"
+biblioteca_dir = "biblioteca"
+strata_bin = "strata.exe"
+strata_sha256 = "{strata_sha}"
+tor_dir = "tor_portable"
+tor_bin = "tor_portable/tor.exe"
+tor_sha256 = "{tor_sha}"
+
+[[android_apks]]
+path = "PrivateLM.apk"
+sha256 = "{apk_sha}"
+"#
+        );
+        fs::write(&manifest_path, manifest_toml).unwrap();
+
+        let usb_out = tmp.path.join("usb_v140");
+        let report = run_pack(&manifest_path, &usb_out).unwrap();
+        assert!(report.checksummed_files >= 11);
+
+        assert!(
+            usb_out
+                .join("engines")
+                .join("strata")
+                .join("strata.exe")
+                .is_file()
+        );
+        assert!(
+            usb_out
+                .join("plugins")
+                .join("tor")
+                .join("tor.exe")
+                .is_file()
+        );
+        assert!(
+            usb_out
+                .join("plugins")
+                .join("tor")
+                .join("Data")
+                .join("torrc")
+                .is_file()
+        );
+        assert!(
+            usb_out
+                .join("apps")
+                .join("android")
+                .join("PrivateLM.apk")
+                .is_file()
+        );
+
+        let tor_bat = fs::read_to_string(usb_out.join(WINDOWS_TOR_BAT_FILENAME)).unwrap();
+        assert!(tor_bat.contains("\r\n"));
+        assert!(tor_bat.contains("REQUIERE CONEXION A RED"));
+        assert!(tor_bat.contains("plugins\\tor\\tor.exe"));
+
+        let tor_sh = fs::read_to_string(usb_out.join(LINUX_TOR_SH_FILENAME)).unwrap();
+        assert!(!tor_sh.contains('\r'));
+        assert!(tor_sh.contains("REQUIERE CONEXION A RED"));
+        assert!(tor_sh.contains("plugins/tor/tor.exe"));
+
+        let checksums = fs::read_to_string(usb_out.join(CHECKSUMS_FILENAME)).unwrap();
+        assert!(checksums.contains("  engines/strata/strata.exe\n"));
+        assert!(checksums.contains("  plugins/tor/tor.exe\n"));
+        assert!(checksums.contains("  plugins/tor/Data/torrc\n"));
+        assert!(checksums.contains("  apps/android/PrivateLM.apk\n"));
+        assert!(checksums.contains(&format!("  {WINDOWS_TOR_BAT_FILENAME}\n")));
+        assert!(checksums.contains(&format!("  {LINUX_TOR_SH_FILENAME}\n")));
+        // Sin entradas duplicadas cuando tor_bin reside dentro de tor_dir
+        assert_eq!(checksums.matches("  plugins/tor/tor.exe\n").count(), 1);
+
+        let verify = run_verify(&usb_out).unwrap();
+        assert_eq!(verify.verified_files, report.checksummed_files);
+
+        // Corromper APK -> verify debe fallar detectando SHA-256 inválido
+        let packed_apk = usb_out.join("apps").join("android").join("PrivateLM.apk");
+        let mut apk_bytes = fs::read(&packed_apk).unwrap();
+        apk_bytes[0] ^= 0xFF;
+        fs::write(&packed_apk, apk_bytes).unwrap();
+        let err = run_verify(&usb_out).expect_err("verify debe fallar si se altera el APK");
+        assert!(format!("{err:#}").contains("apps/android/PrivateLM.apk"));
     }
 }

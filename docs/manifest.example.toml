@@ -88,3 +88,37 @@ sha256 = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
 #    - `rag-engine` ignora automáticamente la extensión `.zim` al generar `knowledge.sqlite`,
 #      mientras que `launcher` autodescubre `<usb>/biblioteca/zim/*.zim` y levanta
 #      `kiwix-serve` aislado en `127.0.0.1:8082`.
+#
+# ------------------------------------------------------------------------------
+# Motor Alternativo `strata` (`engines/strata/` — Opcional `v1.4.0+`)
+# ------------------------------------------------------------------------------
+# Podés empaquetar el binario portable `strata` (compatible con modelos marcados
+# `engine = "strata"` en `catalog.toml` como `Qwen 3.8 Flash Next SC117`) mediante
+# `strata_bin` + `strata_sha256`, o agregándolo como una entrada `[[engines]]` con
+# `backend = "strata"` (o `engine = "strata"` + `backend = "cuda"`):
+#
+# strata_bin = "../staging/engines/strata/strata.exe"
+# strata_sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+#
+# ------------------------------------------------------------------------------
+# Plugin Aislado Opt-In: Tor Portable (`plugins/tor/` — Opcional `v1.4.0+`)
+# ------------------------------------------------------------------------------
+# ADVERTENCIA: Tor Portable requiere conexión a red/Internet y opera completamente
+# fuera del núcleo 100 % offline de `ark-ai`. `launcher` nunca lo invoca ni abre
+# sockets externos; `usb-builder` solo lo copia a `<out>/plugins/tor/` y genera
+# scripts separados (`INICIAR_TOR_PORTABLE_WINDOWS.bat` / `iniciar_tor_portable_linux.sh`).
+#
+# tor_dir = "../staging/plugins/tor"
+# tor_bin = "../staging/plugins/tor/tor.exe"
+# tor_sha256 = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+#
+# ------------------------------------------------------------------------------
+# Sideloading Offline Android (`apps/android/` — Opcional `v1.4.0+`)
+# ------------------------------------------------------------------------------
+# Lista opcional `[[android_apks]]` para distribuir APKs de inferencia local en
+# teléfonos Android sin Play Store (ej. `PrivateLM.apk`). Se copian en
+# `<out>/apps/android/` y quedan verificados dentro de `<out>/CHECKSUMS.sha256`:
+#
+# [[android_apks]]
+# path = "../staging/apps/android/PrivateLM.apk"
+# sha256 = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"

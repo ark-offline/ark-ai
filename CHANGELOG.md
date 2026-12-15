@@ -6,6 +6,16 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-14
+
+### Added
+- **Arquitectura Multi-Engine (`core/tier-selector` y `packages/launcher`):** Soporte declarativo de motor por modelo (`engine = "llama-cpp" | "strata"`) en `catalog.toml`, resolución portable retrocompatible en `engines/<engine>/` (`engines/<backend>/llama-server[.exe]`, `engines/llama-cpp/`, `engines/strata/strata[.exe]`) con bloqueo de *path traversal*, hot-swap multi-motor en `EngineSupervisor` siempre confinado a `127.0.0.1:8081` y campos `engine` / `engine_available` en `GET /api/models` reflejados en la UI web.
+- **API Local Compatible con OpenAI (`packages/launcher`):** Nuevos endpoints `GET /v1/models` y `POST /v1/chat/completions` (proxy transparente JSON y SSE `"stream": true` hacia `127.0.0.1:8081`), protegidos por `lan_pin_auth_middleware` en `--lan`, serializados por el `Semaphore` de inferencia y con respuesta `503` estructurada cuando el motor no está activo.
+- **Visión Multimodal (`mmproj` + `image_data_url`):** Validación segura de proyectores `mmproj` dentro de `models/` (degradando con warning a solo texto si falta el archivo y excluyendo `mmproj-*.gguf` del selector de LLMs), soporte de `image_data_url` (`data:image/`, máximo `5 MiB`) en `POST /api/chat` y `/api/chat/stream` formateado en payload OpenAI multimodal, botón **Adjuntar imagen** 100 % client-side (`FileReader.readAsDataURL`) con miniatura en `index.html` y cliente HTTP dedicado de streaming con `connect_timeout(15s)` sin corte total de `120s`.
+- **Selector de Personas Tácticas Offline (`packages/launcher`):** Ampliación de `prompt_profile` manteniendo retrocompatibilidad con `strict_rag` y `free_technical`, sumando `field_medical` (primeros auxilios con citas obligatorias y límites diagnósticos) y `code_engineer` (programación, scripts y reparación de sistemas), reflejados en las 4 opciones del selector web.
+- **Catálogo Maestro (`docs/catalog.master.toml`):** Referencia multi-motor organizada por tier y tamaño de USB (16/32/64/128 GB), incluyendo `Qwen 3.8 Flash Next SC117` (`strata`), `Nemotron 3.5 Bolt`, `Llama 3.1 8B Abliterated`, `Qwen3-VL 8B Abliterated` (`mmproj`), `Gemma 4 12B Heretic`, `GLM 4.7 Flash Heretic`, `Qwen 3.8 27B Uncensored` y `Qwen 3.6 35B MoE Abliterated`.
+- **Empaquetado `strata`, Tor Opt-In Aislado y APKs Android (`packages/usb-builder`):** Soporte verificado por `SHA-256` en `manifest.toml` y `CHECKSUMS.sha256` para `strata_bin` (`engines/strata/`), `tor_dir` / `tor_bin` (`plugins/tor/` + scripts separados `INICIAR_TOR_PORTABLE_WINDOWS.bat` / `iniciar_tor_portable_linux.sh` con advertencia explícita de red externa fuera del núcleo `ark-ai`) y `[[android_apks]]` (`apps/android/`, ej. `PrivateLM.apk` para sideloading offline).
+
 ## [1.3.0] - 2026-12-11
 
 ### Added

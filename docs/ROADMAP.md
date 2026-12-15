@@ -47,15 +47,14 @@ Esta hoja de ruta registra los hitos completados hasta `v1.0.0` y define la evol
 
 ---
 
-## `v1.4.0` — Multi-Engine y API Compatible con OpenAI *(En progreso)*
+## `v1.4.0` — Multi-Engine, Visión Multimodal, Personas y API OpenAI *(Completado)*
 
-**Objetivo:** Desacoplar el launcher de un único motor de inferencia, permitir motores alternativos portables (`strata`) por modelo y exponer una API local compatible con OpenAI para clientes de terceros, sin romper las garantías offline.
+**Objetivo:** Desacoplar el launcher de un único motor de inferencia, permitir motores alternativos portables (`strata`) por modelo, habilitar visión multimodal (`mmproj`), sumar personas tácticas offline, exponer una API local compatible con OpenAI e incorporar empaquetado opt-in aislado para plugins externos sin romper las garantías offline.
 
-- [x] **Catálogo Multi-Engine (`core/tier-selector`):** Campos opcionales `engine` (`"llama-cpp"` por defecto, `"strata"`) y `mmproj` (proyector multimodal) en `catalog.toml`, con `parse_catalog_toml` público.
+- [x] **Catálogo Multi-Engine (`core/tier-selector`):** Campos opcionales `engine` (`"llama-cpp"` por defecto, `"strata"`) y `mmproj` (proyector multimodal) en `catalog.toml`, con `parse_catalog_toml` público y exclusión de `mmproj-*.gguf` en el autodescubrimiento.
 - [x] **Resolución portable de motores (`packages/launcher/src/paths.rs`):** `engines/<engine>/<engine>[.exe]` con retrocompatibilidad total para `engines/<backend>/llama-server[.exe]`, `engines/llama-cpp/` y `engines/llama-server[.exe]`, y rechazo de identificadores con *path traversal*.
-- [x] **Supervisor multi-motor (`packages/launcher/src/engine.rs`):** Hot-swap entre `llama-cpp` y `strata` siempre ligado a `127.0.0.1:8081`, con degradación limpia a `MissingAssets` si falta el binario.
-- [x] **API local OpenAI-compatible:** `GET /v1/models` y `POST /v1/chat/completions` (proxy transparente JSON/SSE hacia el motor activo, protegido por PIN en `--lan` y serializado por el `Semaphore` de inferencia; `503` limpio sin motor).
-- [x] **`GET /api/models` enriquecido:** Campos `engine` y `engine_available` por modelo, con badge de motor y aviso de binario faltante en el selector web.
-- [x] **Catálogo maestro (`docs/catalog.master.toml`):** Modelos organizados por tier y tamaño de USB (16/32/64/128 GB), incluyendo `Qwen 3.8 Flash Next SC117` sobre `strata`.
-- [ ] Empaquetado de `engines/strata/` y filtrado del catálogo maestro por capacidad de USB en `packages/usb-builder`.
-- [ ] Mediciones reales por motor y tier (arranque en frío, RAM/VRAM, tokens/s) publicadas en `README.md`.
+- [x] **Supervisor multi-motor y Visión `mmproj` (`packages/launcher/src/engine.rs`):** Hot-swap entre `llama-cpp` y `strata` siempre ligado a `127.0.0.1:8081`, validación anti-*path traversal* de `mmproj` dentro de `models/` (degradando con warning a solo texto si falta el proyector) y soporte de `image_data_url` (límite ~5 MiB) en `/api/chat` y `/api/chat/stream`.
+- [x] **API local OpenAI-compatible y Streaming sin timeout de cuerpo:** `GET /v1/models` y `POST /v1/chat/completions` (proxy transparente JSON/SSE hacia el motor activo, protegido por PIN en `--lan`, serializado por `Semaphore`, `503` limpio sin motor y cliente HTTP de streaming con `connect_timeout` de `15 s` sin límite total de cuerpo de `120 s`).
+- [x] **Selector de Personas y UI multimodal (`packages/launcher`):** 4 perfiles tácticos (`strict_rag`, `code_engineer`, `field_medical`, `free_technical`), adjunto de imágenes 100 % client-side (`FileReader.readAsDataURL`) y badge de motor / aviso de binario faltante en el selector web.
+- [x] **Catálogo maestro (`docs/catalog.master.toml`):** Modelos organizados por tier y tamaño de USB (16/32/64/128 GB), incluyendo `Qwen 3.8 Flash Next SC117` sobre `strata` y `Qwen3-VL 8B` con `mmproj`.
+- [x] **Empaquetado `strata`, Tor opt-in aislado y Android APKs (`packages/usb-builder`):** Soporte SHA-256 verificado para `engines/strata/`, `plugins/tor/` (con scripts separados que advierten requerir red fuera del núcleo `ark-ai`) y `apps/android/` (`PrivateLM.apk` u otros `.apk` para sideloading offline).

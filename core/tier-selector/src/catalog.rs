@@ -1,6 +1,6 @@
 //! Catálogo multi-modelo (`catalog.toml`), autodescubrimiento `*.gguf` y evaluación por hardware.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::Path;
 
@@ -357,6 +357,12 @@ pub fn discover_models(models_dir: &Path, hw: &HardwareProfile) -> Vec<ModelEval
     }
 
     let mut catalog_map = load_catalog_map(&models_dir.join("catalog.toml"));
+    let mmproj_files: HashSet<String> = catalog_map
+        .values()
+        .filter_map(|e| e.mmproj.as_deref())
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
 
     let Ok(read_dir) = fs::read_dir(models_dir) else {
         return Vec::new();
@@ -385,6 +391,16 @@ pub fn discover_models(models_dir: &Path, hw: &HardwareProfile) -> Vec<ModelEval
         else {
             continue;
         };
+
+        let lower_name = filename.to_ascii_lowercase();
+        let is_explicit_model = catalog_map.contains_key(&filename);
+        if !is_explicit_model
+            && (mmproj_files.contains(&lower_name)
+                || lower_name.starts_with("mmproj-")
+                || lower_name.starts_with("mmproj_"))
+        {
+            continue;
+        }
 
         let bytes = dir_entry.metadata().map(|m| m.len()).unwrap_or(0);
         let disk_size_mb = if bytes == 0 {

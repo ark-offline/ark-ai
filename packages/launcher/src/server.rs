@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
 use axum::body::{Body, Bytes};
-use axum::extract::{ConnectInfo, Path as AxumPath, Query, Request, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Path as AxumPath, Query, Request, State};
 use axum::http::{Extensions, HeaderMap, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
@@ -43,6 +43,9 @@ pub const FAVICON_SVG: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox
 <circle cx=\"16\" cy=\"16\" r=\"4\" fill=\"#06b6d4\"/></svg>";
 
 pub const SESSION_COOKIE_NAME: &str = "ark_session";
+/// Límite máximo seguro (~5 MiB) para `image_data_url` en `POST /api/chat` y `/api/chat/stream`.
+pub const MAX_IMAGE_DATA_URL_BYTES: usize = 5 * 1024 * 1024;
+const CHAT_BODY_LIMIT_BYTES: usize = 8 * 1024 * 1024;
 const DEFAULT_SEARCH_LIMIT: usize = 6;
 const MAX_SEARCH_LIMIT: usize = 50;
 const RAG_CHAT_TOP_K: usize = 4;
@@ -68,6 +71,27 @@ Respondé de forma directa, objetiva, completa y técnicamente rigurosa sin pre�
 ni restricciones artificiales. Cuando se adjunte evidencia de manuales locales verificados, \
 aprovechala prioritariamente y citá las fuentes con el formato [Archivo.pdf - pág. X].";
 
+/// System prompt para medicina de campo y primeros auxilios (`field_medical`).
+pub const FIELD_MEDICAL_PROMPT: &str = "\
+Eres ark-ai en perfil Médico de Campo y Primeros Auxilios operando 100 % offline.\n\
+REGLAS CLÍNICAS Y EPISTEMOLÓGICAS OBLIGATORIAS:\n\
+1. PRIORIDAD A MANUALES LOCALES Y CITACIÓN ESTRICTA: Basá tus indicaciones prioritariamente en \
+los fragmentos de manuales locales verificados y citá cada fuente exacta como [Archivo.pdf - pág. X].\n\
+2. PROHIBIDO INVENTAR DOSIS O PROTOCOLOS: Nunca fabriques ni extrapoles dosis de fármacos, \
+contraindicaciones o procedimientos invasivos que no consten explícitamente en la biblioteca local.\n\
+3. LÍMITES DE DIAGNÓSTICO: Aclará siempre que sos una herramienta offline de apoyo al triaje y primeros \
+auxilios que no reemplaza la evaluación médica presencial ni un diagnóstico clínico definitivo; destacá \
+signos de alarma que exigen evacuación o atención médica urgente.";
+
+/// System prompt para ingeniería, programación, scripts y reparación de sistemas (`code_engineer`).
+pub const CODE_ENGINEER_PROMPT: &str = "\
+Eres ark-ai en perfil Técnico / Código operando 100 % offline.\n\
+Respondé con enfoque práctico y reproducible sobre programación, scripting (Bash, PowerShell, \
+Python, Rust, C), diagnóstico eléctrico/electrónico y reparación de sistemas.\n\
+Priorizá comandos verificables, advertí antes de operaciones destructivas sobre discos o sistemas \
+de archivos y, cuando existan fragmentos de manuales locales relevantes, citá las fuentes como \
+[Archivo.pdf - pág. X].";
+
 /// Perfil de comportamiento del prompt de sistema para `/api/chat`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PromptProfile {
@@ -76,6 +100,10 @@ pub enum PromptProfile {
     StrictRag,
     #[serde(rename = "free_technical")]
     FreeTechnical,
+    #[serde(rename = "field_medical")]
+    FieldMedical,
+    #[serde(rename = "code_engineer")]
+    CodeEngineer,
 }
 
 impl PromptProfile {
@@ -84,8 +112,10 @@ impl PromptProfile {
         match raw.map(str::trim) {
             None | Some("") | Some("strict_rag") => Ok(Self::StrictRag),
             Some("free_technical") => Ok(Self::FreeTechnical),
+            Some("field_medical") => Ok(Self::FieldMedical),
+            Some("code_engineer") => Ok(Self::CodeEngineer),
             Some(other) => Err(format!(
-                "Perfil de prompt no válido `{other}`: valores permitidos `strict_rag` o `free_technical`."
+                "Perfil de prompt no válido `{other}`: valores permitidos `strict_rag`, `code_engineer`, `field_medical` o `free_technical`."
             )),
         }
     }
@@ -94,6 +124,16 @@ impl PromptProfile {
         match self {
             Self::StrictRag => STRICT_ANTI_HALLUCINATION_PROMPT,
             Self::FreeTechnical => FREE_TECHNICAL_PROMPT,
+            Self::FieldMedical => FIELD_MEDICAL_PROMPT,
+            Self::CodeEngineer => CODE_ENGINEER_PROMPT,
+        }
+    }
+
+    pub fn temperature(self) -> f64 {
+        match self {
+            Self::StrictRag | Self::FieldMedical => 0.1,
+            Self::CodeEngineer => 0.2,
+            Self::FreeTechnical => 0.35,
         }
     }
 }
@@ -160,6 +200,9 @@ pub struct AppState {
     pub inference_semaphore: Arc<Semaphore>,
     pub waiting_in_queue: Arc<AtomicUsize>,
     pub http_client: reqwest::Client,
+    /// Cliente HTTP específico para respuestas SSE largas: solo fija `connect_timeout` sin cortar
+    /// la transmisión completa por timeout total de cuerpo.
+    pub stream_http_client: reqwest::Client,
     pub kiwix_http_client: reqwest::Client,
     pub engine_chat_url: String,
     pub kiwix_base_url: String,
@@ -180,6 +223,11 @@ impl AppState {
             .no_proxy()
             .build()?;
 
+        let stream_http_client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(15))
+            .no_proxy()
+            .build()?;
+
         let kiwix_http_client = reqwest::Client::builder()
             .timeout(Duration::from_secs(30))
             .redirect(reqwest::redirect::Policy::none())
@@ -197,6 +245,7 @@ impl AppState {
             inference_semaphore: Arc::new(Semaphore::new(1)),
             waiting_in_queue: Arc::new(AtomicUsize::new(0)),
             http_client,
+            stream_http_client,
             kiwix_http_client,
             engine_chat_url: format!("http://127.0.0.1:{LLAMA_SERVER_PORT}/v1/chat/completions"),
             kiwix_base_url: format!("http://127.0.0.1:{KIWIX_SERVER_PORT}"),
@@ -317,12 +366,46 @@ pub struct ChatMessage {
     pub content: String,
 }
 
-/// Cuerpo recibido en `POST /api/chat`.
+/// Cuerpo recibido en `POST /api/chat` y `POST /api/chat/stream`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatRequest {
     pub messages: Vec<ChatMessage>,
     pub use_rag: Option<bool>,
     pub prompt_profile: Option<String>,
+    #[serde(default)]
+    pub image_data_url: Option<String>,
+}
+
+/// Valida un `data:image/...` opcional para adjuntos multimodales locales (máximo ~5 MiB).
+pub fn validate_image_data_url(raw: Option<&str>) -> std::result::Result<Option<String>, String> {
+    let Some(raw_str) = raw else {
+        return Ok(None);
+    };
+    let trimmed = raw_str.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+
+    if trimmed.len() > MAX_IMAGE_DATA_URL_BYTES {
+        return Err(format!(
+            "La imagen adjunta supera el tamaño máximo seguro de {} MiB ({} bytes).",
+            MAX_IMAGE_DATA_URL_BYTES / (1024 * 1024),
+            MAX_IMAGE_DATA_URL_BYTES
+        ));
+    }
+
+    let has_image_prefix = trimmed
+        .get(..11)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("data:image/"));
+    let has_payload_sep = has_image_prefix && trimmed[11..].contains(',');
+    if !has_image_prefix || !has_payload_sep || trimmed.chars().any(char::is_control) {
+        return Err(
+            "Formato de `image_data_url` inválido: debe iniciar con `data:image/` e incluir datos codificados."
+                .to_string(),
+        );
+    }
+
+    Ok(Some(trimmed.to_string()))
 }
 
 /// Valida que el nombre de un modelo `.gguf` sea un archivo simple libre de *path traversal* (`..`, `/`, `\`).
@@ -357,8 +440,9 @@ pub fn validate_safe_model_filename(filename: &str) -> std::result::Result<(), S
     Ok(())
 }
 
-/// Construye el payload JSON para `/v1/chat/completions`, seleccionando el perfil de prompt
-/// (`strict_rag` o `free_technical`), inyectando contexto RAG si corresponde y descartando prompts `system` externos.
+/// Construye el payload JSON para `/v1/chat/completions`, seleccionando el perfil de prompt,
+/// inyectando contexto RAG, formateando el último turno de usuario como multimodal si incluye
+/// `image_data_url` y descartando prompts `system` externos.
 pub fn build_upstream_chat_payload(
     req: &ChatRequest,
     profile: PromptProfile,
@@ -380,29 +464,71 @@ pub fn build_upstream_chat_payload_with_stream(
         None => base_prompt.to_string(),
     };
 
-    let mut messages = Vec::with_capacity(req.messages.len() + 1);
-    messages.push(ChatMessage {
-        role: "system".to_string(),
-        content: system_content,
-    });
+    let clean_image = req
+        .image_data_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
 
-    for msg in &req.messages {
-        if !msg.role.eq_ignore_ascii_case("system") && !msg.content.trim().is_empty() {
-            messages.push(ChatMessage {
-                role: msg.role.clone(),
-                content: msg.content.clone(),
-            });
+    let non_system: Vec<&ChatMessage> = req
+        .messages
+        .iter()
+        .filter(|msg| !msg.role.eq_ignore_ascii_case("system"))
+        .collect();
+
+    let last_user_pos = non_system
+        .iter()
+        .rposition(|msg| msg.role.eq_ignore_ascii_case("user"));
+
+    let mut messages: Vec<Value> = Vec::with_capacity(non_system.len() + 2);
+    messages.push(json!({
+        "role": "system",
+        "content": system_content
+    }));
+
+    for (idx, msg) in non_system.iter().enumerate() {
+        let is_target_image_turn = clean_image.is_some() && Some(idx) == last_user_pos;
+        if msg.content.trim().is_empty() && !is_target_image_turn {
+            continue;
+        }
+
+        if is_target_image_turn && let Some(img_url) = clean_image {
+            let text_part = if msg.content.trim().is_empty() {
+                "Analizá esta imagen."
+            } else {
+                msg.content.as_str()
+            };
+            messages.push(json!({
+                "role": msg.role,
+                "content": [
+                    { "type": "text", "text": text_part },
+                    { "type": "image_url", "image_url": { "url": img_url } }
+                ]
+            }));
+        } else {
+            messages.push(json!({
+                "role": msg.role,
+                "content": msg.content
+            }));
         }
     }
 
-    let temperature = match profile {
-        PromptProfile::StrictRag => 0.1,
-        PromptProfile::FreeTechnical => 0.35,
-    };
+    if clean_image.is_some()
+        && last_user_pos.is_none()
+        && let Some(img_url) = clean_image
+    {
+        messages.push(json!({
+            "role": "user",
+            "content": [
+                { "type": "text", "text": "Analizá esta imagen." },
+                { "type": "image_url", "image_url": { "url": img_url } }
+            ]
+        }));
+    }
 
     json!({
         "messages": messages,
-        "temperature": temperature,
+        "temperature": profile.temperature(),
         "stream": stream
     })
 }
@@ -427,6 +553,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/chat/stream", post(post_chat_stream))
         .route("/v1/models", get(get_openai_models))
         .route("/v1/chat/completions", post(post_openai_chat_completions))
+        .layer(DefaultBodyLimit::max(CHAT_BODY_LIMIT_BYTES))
         .route_layer(middleware::from_fn_with_state(
             Arc::clone(&state),
             lan_pin_auth_middleware,
@@ -758,8 +885,13 @@ async fn post_openai_chat_completions(State(state): State<Arc<AppState>>, body: 
         }
     };
 
-    let upstream = match state
-        .http_client
+    let upstream_client = if wants_stream {
+        &state.stream_http_client
+    } else {
+        &state.http_client
+    };
+
+    let upstream = match upstream_client
         .post(&state.engine_chat_url)
         .header("content-type", "application/json")
         .body(body)
@@ -1226,7 +1358,7 @@ async fn proxy_kiwix(State(state): State<Arc<AppState>>, req: Request) -> Respon
 
 async fn post_chat(
     State(state): State<Arc<AppState>>,
-    Json(req): Json<ChatRequest>,
+    Json(mut req): Json<ChatRequest>,
 ) -> impl IntoResponse {
     let profile = match PromptProfile::parse_optional(req.prompt_profile.as_deref()) {
         Ok(p) => p,
@@ -1240,6 +1372,19 @@ async fn post_chat(
         }
     };
 
+    let validated_image = match validate_image_data_url(req.image_data_url.as_deref()) {
+        Ok(img) => img,
+        Err(msg) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "error": msg
+                })),
+            );
+        }
+    };
+    req.image_data_url = validated_image;
+
     let last_user_query = req
         .messages
         .iter()
@@ -1252,11 +1397,11 @@ async fn post_chat(
         .iter()
         .any(|m| !m.role.eq_ignore_ascii_case("system") && !m.content.trim().is_empty());
 
-    if !has_any_non_system_msg {
+    if !has_any_non_system_msg && req.image_data_url.is_none() {
         return (
             StatusCode::BAD_REQUEST,
             Json(json!({
-                "error": "La solicitud debe incluir al menos un mensaje no vacío del usuario."
+                "error": "La solicitud debe incluir al menos un mensaje no vacío del usuario o una imagen adjunta."
             })),
         );
     }
@@ -1388,12 +1533,18 @@ async fn post_chat(
 
 async fn post_chat_stream(
     State(state): State<Arc<AppState>>,
-    Json(req): Json<ChatRequest>,
+    Json(mut req): Json<ChatRequest>,
 ) -> Response {
     let profile = match PromptProfile::parse_optional(req.prompt_profile.as_deref()) {
         Ok(p) => p,
         Err(msg) => return sse_single_error(msg).into_response(),
     };
+
+    let validated_image = match validate_image_data_url(req.image_data_url.as_deref()) {
+        Ok(img) => img,
+        Err(msg) => return sse_single_error(msg).into_response(),
+    };
+    req.image_data_url = validated_image;
 
     let last_user_query = req
         .messages
@@ -1407,9 +1558,10 @@ async fn post_chat_stream(
         .iter()
         .any(|m| !m.role.eq_ignore_ascii_case("system") && !m.content.trim().is_empty());
 
-    if !has_any_non_system_msg {
+    if !has_any_non_system_msg && req.image_data_url.is_none() {
         return sse_single_error(
-            "La solicitud debe incluir al menos un mensaje no vacío del usuario.".to_string(),
+            "La solicitud debe incluir al menos un mensaje no vacío del usuario o una imagen adjunta."
+                .to_string(),
         )
         .into_response();
     }
@@ -1443,7 +1595,7 @@ async fn post_chat_stream(
         build_upstream_chat_payload_with_stream(&req, profile, rag_context_block.as_deref(), true);
 
     spawn_llama_sse_proxy(
-        state.http_client.clone(),
+        state.stream_http_client.clone(),
         state.engine_chat_url.clone(),
         upstream_payload,
         sources,
@@ -1477,7 +1629,12 @@ fn retrieve_rag_for_chat(
 
     match kb.search_hybrid(query, RAG_CHAT_TOP_K) {
         Ok(hits) => {
-            if hits.is_empty() && profile == PromptProfile::FreeTechnical {
+            if hits.is_empty()
+                && matches!(
+                    profile,
+                    PromptProfile::FreeTechnical | PromptProfile::CodeEngineer
+                )
+            {
                 (None, Vec::new())
             } else {
                 let formatted = format_rag_context(&hits);
@@ -1593,6 +1750,7 @@ mod tests {
             ],
             use_rag: Some(false),
             prompt_profile: Some("strict_rag".to_string()),
+            image_data_url: None,
         };
 
         let strict_payload = build_upstream_chat_payload(&req, PromptProfile::StrictRag, None);
@@ -2855,6 +3013,111 @@ recommended_vram_mb = 512
             .await
             .unwrap();
         assert_eq!(authed_res.status(), reqwest::StatusCode::OK);
+
+        server_handle.abort();
+    }
+
+    #[test]
+    fn multimodal_payload_and_tactical_personas_field_medical_and_code_engineer() {
+        assert_eq!(
+            PromptProfile::parse_optional(Some("field_medical")).unwrap(),
+            PromptProfile::FieldMedical
+        );
+        assert_eq!(
+            PromptProfile::parse_optional(Some("code_engineer")).unwrap(),
+            PromptProfile::CodeEngineer
+        );
+        assert!(PromptProfile::parse_optional(Some("unknown_persona")).is_err());
+
+        // Validación de Data URL de imagen y límite de ~5 MiB
+        assert!(validate_image_data_url(Some("data:image/jpeg;base64,/9j/4AAQ")).is_ok());
+        assert!(validate_image_data_url(Some("https://evil.example/a.png")).is_err());
+        assert!(validate_image_data_url(Some("data:text/plain;base64,SGVsbG8=")).is_err());
+        let oversized = format!(
+            "data:image/png;base64,{}",
+            "A".repeat(MAX_IMAGE_DATA_URL_BYTES + 16)
+        );
+        assert!(validate_image_data_url(Some(&oversized)).is_err());
+
+        let sample_img = "data:image/png;base64,iVBORw0KGgo=";
+        let req = ChatRequest {
+            messages: vec![
+                ChatMessage {
+                    role: "user".to_string(),
+                    content: "Turno previo".to_string(),
+                },
+                ChatMessage {
+                    role: "assistant".to_string(),
+                    content: "Respuesta previa".to_string(),
+                },
+                ChatMessage {
+                    role: "user".to_string(),
+                    content: "¿Qué indica esta etiqueta?".to_string(),
+                },
+            ],
+            use_rag: Some(true),
+            prompt_profile: Some("field_medical".to_string()),
+            image_data_url: Some(sample_img.to_string()),
+        };
+
+        let med_payload = build_upstream_chat_payload(&req, PromptProfile::FieldMedical, None);
+        let med_sys = med_payload["messages"][0]["content"].as_str().unwrap();
+        assert!(med_sys.contains("Médico de Campo"));
+        assert!(med_sys.contains("no reemplaza la evaluación médica presencial"));
+        assert_eq!(med_payload["temperature"], json!(0.1));
+
+        // El turno previo queda como texto plano y el último turno de usuario es multimodal.
+        assert_eq!(med_payload["messages"][1]["content"], json!("Turno previo"));
+        let last_user_content = med_payload["messages"][3]["content"].as_array().unwrap();
+        assert_eq!(last_user_content.len(), 2);
+        assert_eq!(last_user_content[0]["type"], "text");
+        assert_eq!(last_user_content[0]["text"], "¿Qué indica esta etiqueta?");
+        assert_eq!(last_user_content[1]["type"], "image_url");
+        assert_eq!(last_user_content[1]["image_url"]["url"], sample_img);
+
+        let code_payload = build_upstream_chat_payload(&req, PromptProfile::CodeEngineer, None);
+        let code_sys = code_payload["messages"][0]["content"].as_str().unwrap();
+        assert!(code_sys.contains("Técnico / Código"));
+        assert!(code_sys.contains("reparación de sistemas"));
+        assert_eq!(code_payload["temperature"], json!(0.2));
+    }
+
+    #[tokio::test]
+    async fn api_chat_rejects_invalid_image_data_url_with_400() {
+        let (hw, plan) = dummy_hw_and_plan();
+        let paths = dummy_paths(Path::new("__invalid_image_test__"));
+        let supervisor = Arc::new(AsyncMutex::new(EngineSupervisor::new_running_for_test(
+            plan,
+        )));
+        let kiwix_sup = dummy_kiwix(&paths);
+        let state = Arc::new(
+            AppState::new(
+                hw,
+                paths,
+                supervisor,
+                kiwix_sup,
+                None,
+                RagStatus::MissingDb {
+                    expected_db: "none".to_string(),
+                },
+                default_local_lan_cfg(),
+            )
+            .unwrap(),
+        );
+        let (addr, server_handle) = spawn_test_app(state).await;
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+        let bad_res = client
+            .post(format!("http://{addr}/api/chat"))
+            .json(&json!({
+                "messages": [{ "role": "user", "content": "Analizá" }],
+                "prompt_profile": "code_engineer",
+                "image_data_url": "https://remote.invalid/photo.jpg"
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad_res.status(), reqwest::StatusCode::BAD_REQUEST);
 
         server_handle.abort();
     }
