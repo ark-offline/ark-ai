@@ -34,6 +34,10 @@ use crate::sse::{QueueWaitGuard, spawn_llama_sse_proxy, sse_single_error};
 
 /// Interfaz web 100 % autocontenida embebida en el ejecutable.
 pub const INDEX_HTML: &str = include_str!("../assets/index.html");
+/// Hoja de estilos minimalista embebida en el ejecutable.
+pub const STYLES_CSS: &str = include_str!("../assets/styles.css");
+/// Lógica modular del cliente web embebida en el ejecutable.
+pub const APP_JS: &str = include_str!("../assets/app.js");
 
 /// Favicon SVG geométrico minimalista embebido (bóveda/chip `#0b0f14` / `#f1f5f9` / `#06b6d4`).
 pub const FAVICON_SVG: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 32 32\">\
@@ -537,12 +541,15 @@ pub fn build_upstream_chat_payload_with_stream(
 pub fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/", get(serve_index))
+        .route("/assets/styles.css", get(serve_styles_css))
+        .route("/assets/app.js", get(serve_app_js))
         .route("/favicon.ico", get(serve_favicon))
         .route("/api/auth/pin", post(post_auth_pin))
         .route("/api/lan-info", get(get_lan_info))
         .route("/api/status", get(get_status))
         .route("/api/telemetry", get(get_telemetry))
         .route("/api/models", get(get_models))
+        .route("/api/models/switch", post(post_engine_switch))
         .route("/api/engine/switch", post(post_engine_switch))
         .route("/api/search", get(get_search))
         .route("/api/docs/{*path}", get(get_biblioteca_doc))
@@ -606,7 +613,13 @@ async fn lan_pin_auth_middleware(
     next: Next,
 ) -> Response {
     let path = req.uri().path();
-    if path == "/" || path == "/favicon.ico" || path == "/api/auth/pin" || path == "/api/lan-info" {
+    if path == "/"
+        || path == "/assets/styles.css"
+        || path == "/assets/app.js"
+        || path == "/favicon.ico"
+        || path == "/api/auth/pin"
+        || path == "/api/lan-info"
+    {
         return next.run(req).await;
     }
 
@@ -627,6 +640,31 @@ async fn lan_pin_auth_middleware(
 
 async fn serve_index() -> Html<&'static str> {
     Html(INDEX_HTML)
+}
+
+async fn serve_styles_css() -> impl IntoResponse {
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "text/css; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        STYLES_CSS,
+    )
+}
+
+async fn serve_app_js() -> impl IntoResponse {
+    (
+        StatusCode::OK,
+        [
+            (
+                header::CONTENT_TYPE,
+                "application/javascript; charset=utf-8",
+            ),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        APP_JS,
+    )
 }
 
 async fn serve_favicon() -> impl IntoResponse {
@@ -1787,23 +1825,33 @@ mod tests {
 
     #[test]
     fn embedded_index_html_contains_zero_external_network_references() {
-        let lower = INDEX_HTML.to_ascii_lowercase();
+        for (name, asset) in [
+            ("index.html", INDEX_HTML),
+            ("styles.css", STYLES_CSS),
+            ("app.js", APP_JS),
+        ] {
+            let lower = asset.to_ascii_lowercase();
+            assert!(
+                !lower.contains("https://"),
+                "{name} no debe contener enlaces https://"
+            );
+            assert!(
+                !lower.contains("http://"),
+                "{name} debe usar rutas relativas locales sin http:// externos"
+            );
+            assert!(!lower.contains("fonts.googleapis"));
+            assert!(!lower.contains("unpkg"));
+            assert!(!lower.contains("jsdelivr"));
+            assert!(!lower.contains("cdnjs"));
+        }
+
+        let html_lower = INDEX_HTML.to_ascii_lowercase();
         assert!(
-            !lower.contains("https://"),
-            "index.html no debe contener enlaces https://"
-        );
-        assert!(
-            !lower.contains("http://"),
-            "index.html debe usar rutas relativas locales sin http:// externos"
-        );
-        assert!(!lower.contains("fonts.googleapis"));
-        assert!(!lower.contains("unpkg"));
-        assert!(!lower.contains("jsdelivr"));
-        assert!(!lower.contains("cdnjs"));
-        assert!(
-            lower.contains("rel=\"icon\"") && lower.contains("data:image/svg+xml,"),
+            html_lower.contains("rel=\"icon\"") && html_lower.contains("data:image/svg+xml,"),
             "index.html debe incluir el favicon SVG inline 100 % offline"
         );
+        assert!(html_lower.contains("/assets/styles.css"));
+        assert!(html_lower.contains("/assets/app.js"));
     }
 
     #[test]
@@ -3118,6 +3166,112 @@ recommended_vram_mb = 512
             .await
             .unwrap();
         assert_eq!(bad_res.status(), reqwest::StatusCode::BAD_REQUEST);
+
+        server_handle.abort();
+    }
+
+    #[tokio::test]
+    async fn embedded_modular_assets_are_served_without_lan_pin_and_models_switch_works() {
+        let tmp = TempTestDir::new("modular_assets_and_switch");
+        let models_dir = tmp.path.join("models");
+        fs::create_dir_all(&models_dir).unwrap();
+        fs::write(
+            models_dir.join("qwen2.5-3b-abliterated.gguf"),
+            vec![0u8; 512],
+        )
+        .unwrap();
+
+        let (hw, plan) = dummy_hw_and_plan();
+        let paths = dummy_paths(&tmp.path);
+        let supervisor = Arc::new(AsyncMutex::new(EngineSupervisor::spawn_or_degrade(
+            &paths, &plan,
+        )));
+        let kiwix_sup = dummy_kiwix(&paths);
+        let lan_cfg = LanRuntimeConfig {
+            lan_enabled: true,
+            lan_url: None,
+            qr_svg: None,
+            pin: Some("654321".to_string()),
+            session_token: Some("session-assets-test".to_string()),
+        };
+        let state = Arc::new(
+            AppState::new(
+                hw,
+                paths,
+                supervisor,
+                kiwix_sup,
+                None,
+                RagStatus::MissingDb {
+                    expected_db: "none".to_string(),
+                },
+                lan_cfg,
+            )
+            .unwrap(),
+        );
+
+        let remote: SocketAddr = "192.168.1.99:4444".parse().unwrap();
+        let app = build_router(state).layer(Extension(ConnectInfo(remote)));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+        // Clientes LAN sin cookie deben poder descargar index.html, styles.css y app.js para ver la pantalla de PIN
+        let css_res = client
+            .get(format!("http://{addr}/assets/styles.css"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(css_res.status(), reqwest::StatusCode::OK);
+        assert!(
+            css_res
+                .headers()
+                .get("content-type")
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|ct| ct.contains("text/css"))
+        );
+
+        let js_res = client
+            .get(format!("http://{addr}/assets/app.js"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(js_res.status(), reqwest::StatusCode::OK);
+        assert!(
+            js_res
+                .headers()
+                .get("content-type")
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|ct| ct.contains("javascript"))
+        );
+
+        // /api/models/switch sigue protegido por PIN y funciona autenticado
+        let unauthed_switch = client
+            .post(format!("http://{addr}/api/models/switch"))
+            .json(&json!({ "filename": "qwen2.5-3b-abliterated.gguf" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unauthed_switch.status(), reqwest::StatusCode::UNAUTHORIZED);
+
+        let authed_switch = client
+            .post(format!("http://{addr}/api/models/switch"))
+            .header(
+                "cookie",
+                format!("{SESSION_COOKIE_NAME}=session-assets-test"),
+            )
+            .json(&json!({ "filename": "qwen2.5-3b-abliterated.gguf" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(authed_switch.status(), reqwest::StatusCode::OK);
+        let switch_json: Value = authed_switch.json().await.unwrap();
+        assert_eq!(
+            switch_json["plan"]["recommended_model"],
+            "qwen2.5-3b-abliterated.gguf"
+        );
 
         server_handle.abort();
     }
