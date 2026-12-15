@@ -396,12 +396,22 @@ mod tests {
     #[tokio::test]
     async fn degrades_gracefully_when_engine_or_model_is_missing() {
         let fake_base = PathBuf::from("__non_existent_usb_root_ark_ai_test__");
+        #[cfg(target_os = "windows")]
+        let expected_llama_bin = "llama-server.exe";
+        #[cfg(not(target_os = "windows"))]
+        let expected_llama_bin = "llama-server";
+
+        #[cfg(target_os = "windows")]
+        let expected_kiwix_bin = "kiwix-serve.exe";
+        #[cfg(not(target_os = "windows"))]
+        let expected_kiwix_bin = "kiwix-serve";
+
         let paths = RuntimePaths {
             base_dir: fake_base.clone(),
             engine_binary: fake_base
                 .join("engines")
                 .join("cuda")
-                .join("llama-server.exe"),
+                .join(expected_llama_bin),
             models_dir: fake_base.join("models"),
             model_file: fake_base.join("models").join("tier2-standard.gguf"),
             knowledge_db_path: fake_base.join("rag").join("knowledge.sqlite"),
@@ -409,7 +419,7 @@ mod tests {
             kiwix_binary: fake_base
                 .join("plugins")
                 .join("kiwix")
-                .join("kiwix-serve.exe"),
+                .join(expected_kiwix_bin),
             zim_dir: fake_base.join("biblioteca").join("zim"),
         };
         let plan = ExecutionPlan {
