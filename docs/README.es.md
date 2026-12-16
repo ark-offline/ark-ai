@@ -1,11 +1,13 @@
+<img src="assets/logo.svg" alt="Ark" width="64" />
+
 # `ark-ai` (`v1.4.0`)
 
 > **Kit portable de IA y conocimiento de supervivencia 100 % offline en Rust, con arquitectura Multi-Engine (`llama-cpp` + `strata`), API local OpenAI-compatible (`/v1/chat/completions`), visión multimodal (`mmproj`), personas tácticas offline, autodetección nativa de GPUs NVIDIA/AMD/Intel, búsqueda híbrida (`FTS5` + vectorial local), Kiwix (`.zim`), Modo Servidor LAN con QR offline y 0 % dependencias de red en runtime.**
 
 **[English](../README.md)** | **Español**
 
-[![CI](https://github.com/JuanIgnacioChiappa/ark-ai/actions/workflows/ci.yml/badge.svg)](../.github/workflows/ci.yml)
-[![Release](https://github.com/JuanIgnacioChiappa/ark-ai/actions/workflows/release.yml/badge.svg)](../.github/workflows/release.yml)
+[![CI](https://github.com/ark-offline/ark-ai/actions/workflows/ci.yml/badge.svg)](../.github/workflows/ci.yml)
+[![Release](https://github.com/ark-offline/ark-ai/actions/workflows/release.yml/badge.svg)](../.github/workflows/release.yml)
 [![Version: 1.4.0](https://img.shields.io/badge/version-1.4.0-success.svg)](../CHANGELOG.md)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](../LICENSE)
 

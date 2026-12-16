@@ -1,8 +1,10 @@
+<img src="docs/assets/logo.svg" alt="Ark" width="64" />
+
 # `ark-ai` (`v1.4.0`)
 
 **English** | **[Español](docs/README.es.md)**
 
-[![CI](https://github.com/JuanIgnacioChiappa/ark-ai/actions/workflows/ci.yml/badge.svg)](.github/workflows/ci.yml)
+[![CI](https://github.com/ark-offline/ark-ai/actions/workflows/ci.yml/badge.svg)](.github/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Rust: Edition 2024](https://img.shields.io/badge/Rust-Edition_2024-orange.svg)](Cargo.toml)
 [![Version: 1.4.0](https://img.shields.io/badge/version-1.4.0-success.svg)](CHANGELOG.md)

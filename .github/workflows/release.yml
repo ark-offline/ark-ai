@@ -43,12 +43,13 @@ jobs:
         run: |
           set -euo pipefail
           STAGE="ark-ai-${GITHUB_REF_NAME}-linux-x86_64"
-          mkdir -p "${STAGE}/docs" dist
+          mkdir -p "${STAGE}/docs/assets" dist
           cp target/release/launcher "${STAGE}/"
           cp target/release/usb-builder "${STAGE}/"
           chmod +x "${STAGE}/launcher" "${STAGE}/usb-builder"
           cp LICENSE README.md THIRD_PARTY_NOTICES.md "${STAGE}/"
-          cp docs/manifest.example.toml docs/catalog.example.toml "${STAGE}/docs/"
+          cp docs/manifest.example.toml docs/catalog.example.toml docs/catalog.master.toml "${STAGE}/docs/"
+          cp docs/assets/logo.svg "${STAGE}/docs/assets/"
           tar -czvf "dist/${STAGE}.tar.gz" "${STAGE}"
 
       - name: Package Windows archive (.zip)
@@ -57,11 +58,12 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $stage = "ark-ai-$($env:GITHUB_REF_NAME)-windows-x86_64"
-          New-Item -ItemType Directory -Force -Path "$stage/docs", "dist" | Out-Null
+          New-Item -ItemType Directory -Force -Path "$stage/docs/assets", "dist" | Out-Null
           Copy-Item "target/release/launcher.exe" "$stage/"
           Copy-Item "target/release/usb-builder.exe" "$stage/"
           Copy-Item "LICENSE", "README.md", "THIRD_PARTY_NOTICES.md" "$stage/"
-          Copy-Item "docs/manifest.example.toml", "docs/catalog.example.toml" "$stage/docs/"
+          Copy-Item "docs/manifest.example.toml", "docs/catalog.example.toml", "docs/catalog.master.toml" "$stage/docs/"
+          Copy-Item "docs/assets/logo.svg" "$stage/docs/assets/"
           Compress-Archive -Path $stage -DestinationPath "dist/$stage.zip" -Force
 
       - name: Upload platform release archive
