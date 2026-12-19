@@ -91,6 +91,36 @@ Measured on Windows x86_64 (`rustc 1.99.1`, **AMD Ryzen 5 5600G** `6C/12T` `AVX2
 
 ---
 
+## Platform Compatibility & Release Artifacts
+
+Official GitHub Releases ([`.github/workflows/release.yml`](.github/workflows/release.yml)) build self-contained portable archives verified in `SHA256SUMS.txt`:
+
+| Platform / OS | Target Triple | Release Archive | Linkage & Portability Notes |
+| :--- | :--- | :--- | :--- |
+| **Linux** *(Ubuntu, Debian, Arch, Tails, Qubes OS)* | `x86_64-unknown-linux-musl` | `ark-ai-<tag>-linux-x86_64-musl.tar.gz` | 100 % static `musl` + bundled SQLite (`0` host `glibc` or `libsqlite3.so` dependencies) |
+| **macOS Apple Silicon** *(M1 / M2 / M3 / M4)* | `aarch64-apple-darwin` | `ark-ai-<tag>-macos-aarch64.tar.gz` | macOS 11.0+; auto-discovers `engines/metal/llama-server` or `engines/llama-cpp/llama-server` |
+| **macOS Intel** | `x86_64-apple-darwin` | `ark-ai-<tag>-macos-x86_64.tar.gz` | macOS 10.15+ |
+| **Windows 10 / 11** *(64-bit)* | `x86_64-pc-windows-msvc` | `ark-ai-<tag>-windows-x86_64.zip` | Static CRT (`+crt-static`, no VC++ Redistributable required) + Win32 DXGI 1.1 GPU probe |
+| **Windows 7 SP1 Legacy** *(64-bit)* | `x86_64-win7-windows-msvc` | `ark-ai-<tag>-windows7-legacy-x86_64.zip` | Dedicated NT `6.1` build (`-Z build-std=std` + `+crt-static`, zero Win8+ `ProcessPrng`/`WaitOnAddress` imports) |
+
+### Platform Execution Notes
+
+- **macOS (Gatekeeper quarantine removal on unsigned portable binaries):**
+  ```bash
+  chmod +x ./launcher ./usb-builder
+  xattr -d com.apple.quarantine ./launcher
+  ./launcher
+  ```
+- **Linux / Tails / Qubes OS:**
+  ```bash
+  chmod +x ./launcher ./iniciar_linux.sh
+  ./launcher
+  ```
+  - **Tails:** Store and launch the bundle from `/home/amnesia/Persistent/ark-ai` (or an external `ext4`/`exFAT` USB mounted with `exec`; if mounted `noexec`, copy `launcher` to `/tmp` or mount with `exec`) and open `http://127.0.0.1:8080` (ensure loopback is bypassed if using Tor Browser's proxy settings, or pass `--no-browser` and use an offline local viewer).
+  - **Qubes OS:** Attach the USB block device to a **networkless AppVM** (`netvm = none`, zero external network interface attached) and run `./launcher` completely air-gapped at the hypervisor level.
+
+---
+
 ## Quick Start (Build & USB Packaging)
 
 ### Run `launcher` from source

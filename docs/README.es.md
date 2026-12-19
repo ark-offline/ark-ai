@@ -39,6 +39,36 @@ Cuando cae la infraestructura eléctrica o de telecomunicaciones, las soluciones
 
 ---
 
+## Compatibilidad Multiplataforma y Artefactos de Release
+
+El flujo oficial de GitHub Releases ([`.github/workflows/release.yml`](../.github/workflows/release.yml)) compila y empaqueta binarios portables verificados en `SHA256SUMS.txt`:
+
+| Sistema Operativo | Target Rust | Paquete de Release | Notas de Portabilidad |
+| :--- | :--- | :--- | :--- |
+| **Linux** *(Ubuntu, Debian, Arch, Tails, Qubes OS)* | `x86_64-unknown-linux-musl` | `ark-ai-<tag>-linux-x86_64-musl.tar.gz` | Binario estático `musl` + SQLite embebido (`0` dependencia de `glibc` o `libsqlite3.so` del host) |
+| **macOS Apple Silicon** *(M1 / M2 / M3 / M4)* | `aarch64-apple-darwin` | `ark-ai-<tag>-macos-aarch64.tar.gz` | macOS 11.0+; autodescubre `engines/metal/llama-server` o `engines/llama-cpp/llama-server` |
+| **macOS Intel** | `x86_64-apple-darwin` | `ark-ai-<tag>-macos-x86_64.tar.gz` | macOS 10.15+ |
+| **Windows 10 / 11** *(64-bit)* | `x86_64-pc-windows-msvc` | `ark-ai-<tag>-windows-x86_64.zip` | CRT estático (`+crt-static`, sin requerir VC++ Redistributable) + DXGI 1.1 |
+| **Windows 7 SP1 Legacy** *(64-bit)* | `x86_64-win7-windows-msvc` | `ark-ai-<tag>-windows7-legacy-x86_64.zip` | Job dedicado NT `6.1` (`-Z build-std=std` + `+crt-static`, sin imports Win8+ `ProcessPrng`/`WaitOnAddress`) |
+
+### Notas Rápidas de Ejecución por Plataforma
+
+- **macOS (quitar atributo de cuarentena de Gatekeeper en binarios portables):**
+  ```bash
+  chmod +x ./launcher ./usb-builder
+  xattr -d com.apple.quarantine ./launcher
+  ./launcher
+  ```
+- **Linux / Tails / Qubes OS:**
+  ```bash
+  chmod +x ./launcher ./iniciar_linux.sh
+  ./launcher
+  ```
+  - **Tails:** Ejecutá el kit desde el Almacenamiento Persistente (`/home/amnesia/Persistent/ark-ai`) o una partición montada con permiso `exec`, accediendo localmente a `http://127.0.0.1:8080`.
+  - **Qubes OS:** Asigná el dispositivo de bloques USB a una **AppVM sin red** (`netvm = none`) para garantizar aislamiento físico y de hipervisor al ejecutar `./launcher`.
+
+---
+
 ## Inicio Rápido (`v1.4.0`)
 
 ### Ejecutar el `launcher` desde código fuente

@@ -19,36 +19,91 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Static musl binary portable across Ubuntu, Debian, Arch, Tails & Qubes OS
           - os: ubuntu-latest
-            platform: linux-x86_64
+            platform: linux-x86_64-musl
+            target: x86_64-unknown-linux-musl
+          # macOS Apple Silicon (M1 / M2 / M3 / M4)
+          - os: macos-latest
+            platform: macos-aarch64
+            target: aarch64-apple-darwin
+            macos_deployment_target: "11.0"
+          # macOS Intel (cross-compiled via universal Apple SDK on macos-latest)
+          - os: macos-latest
+            platform: macos-x86_64
+            target: x86_64-apple-darwin
+            macos_deployment_target: "10.15"
+          # Windows 10 / 11 (static CRT: zero VCRUNTIME140.dll / VC++ Redistributable required)
           - os: windows-latest
             platform: windows-x86_64
+            target: x86_64-pc-windows-msvc
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
 
+      - name: Install musl toolchain (Linux static build)
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
+
       - name: Install Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
 
       - name: Rust Cache
         uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.platform }}
 
-      - name: Build release binaries
-        run: cargo build --release -p launcher -p usb-builder
-
-      - name: Package Linux archive (.tar.gz)
-        if: runner.os == 'Linux'
+      - name: Build release binaries (Unix)
+        if: runner.os != 'Windows'
+        env:
+          MACOSX_DEPLOYMENT_TARGET: ${{ matrix.macos_deployment_target }}
         shell: bash
         run: |
           set -euo pipefail
-          STAGE="ark-ai-${GITHUB_REF_NAME}-linux-x86_64"
+          cargo build --release --target "${{ matrix.target }}" -p launcher -p usb-builder
+
+      - name: Verify static musl linkage (Linux)
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for bin in launcher usb-builder; do
+            BIN_PATH="target/${{ matrix.target }}/release/${bin}"
+            file "${BIN_PATH}"
+            LDD_OUT="$(ldd "${BIN_PATH}" 2>&1 || true)"
+            echo "${LDD_OUT}"
+            if echo "${LDD_OUT}" | grep -q "libc.so"; then
+              echo "ERROR: ${BIN_PATH} dynamically links host glibc" >&2
+              exit 1
+            fi
+          done
+
+      - name: Build release binaries (Windows 10/11 static CRT)
+        if: runner.os == 'Windows'
+        env:
+          RUSTFLAGS: "-C target-feature=+crt-static"
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo build --release --target "${{ matrix.target }}" -p launcher -p usb-builder
+
+      - name: Package Unix archive (.tar.gz)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          STAGE="ark-ai-${GITHUB_REF_NAME}-${{ matrix.platform }}"
           mkdir -p "${STAGE}/docs/assets" dist
-          cp target/release/launcher "${STAGE}/"
-          cp target/release/usb-builder "${STAGE}/"
+          cp "target/${{ matrix.target }}/release/launcher" "${STAGE}/"
+          cp "target/${{ matrix.target }}/release/usb-builder" "${STAGE}/"
           chmod +x "${STAGE}/launcher" "${STAGE}/usb-builder"
           cp LICENSE README.md THIRD_PARTY_NOTICES.md "${STAGE}/"
-          cp docs/manifest.example.toml docs/catalog.example.toml docs/catalog.master.toml "${STAGE}/docs/"
+          cp docs/README.es.md docs/manifest.example.toml docs/catalog.example.toml docs/catalog.master.toml "${STAGE}/docs/"
           cp docs/assets/logo.svg "${STAGE}/docs/assets/"
           tar -czvf "dist/${STAGE}.tar.gz" "${STAGE}"
 
@@ -57,12 +112,12 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $stage = "ark-ai-$($env:GITHUB_REF_NAME)-windows-x86_64"
+          $stage = "ark-ai-$($env:GITHUB_REF_NAME)-${{ matrix.platform }}"
           New-Item -ItemType Directory -Force -Path "$stage/docs/assets", "dist" | Out-Null
-          Copy-Item "target/release/launcher.exe" "$stage/"
-          Copy-Item "target/release/usb-builder.exe" "$stage/"
+          Copy-Item "target/${{ matrix.target }}/release/launcher.exe" "$stage/"
+          Copy-Item "target/${{ matrix.target }}/release/usb-builder.exe" "$stage/"
           Copy-Item "LICENSE", "README.md", "THIRD_PARTY_NOTICES.md" "$stage/"
-          Copy-Item "docs/manifest.example.toml", "docs/catalog.example.toml", "docs/catalog.master.toml" "$stage/docs/"
+          Copy-Item "docs/README.es.md", "docs/manifest.example.toml", "docs/catalog.example.toml", "docs/catalog.master.toml" "$stage/docs/"
           Copy-Item "docs/assets/logo.svg" "$stage/docs/assets/"
           Compress-Archive -Path $stage -DestinationPath "dist/$stage.zip" -Force
 
@@ -73,9 +128,78 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  # Separate job for Windows 7 SP1 Legacy (NT 6.1):
+  # - Workspace uses Rust `edition = "2024"` (requires Rust >= 1.85 / 1.88 let-chains), so Rust 1.77.2 cannot compile it.
+  # - Prebuilt stdlib on modern `x86_64-pc-windows-msvc` and `x86_64-pc-windows-gnu` imports Win8+ `ProcessPrng` and `WaitOnAddress`.
+  # - Upstream Rust's official `x86_64-win7-windows-msvc` target (`-Z build-std=std` + `+crt-static` + `/SUBSYSTEM:CONSOLE,6.01`)
+  #   rebuilds `std` for NT 6.1 without Win8+ or UCRT DLL imports while preserving full Rust 2024 compatibility.
+  build-win7:
+    name: Build Release (windows7-legacy-x86_64)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Install Rust nightly toolchain with rust-src
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rust-src
+
+      - name: Rust Cache (win7)
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: windows7-legacy-x86_64
+
+      - name: Build Windows 7 SP1 Legacy binaries (x86_64-win7-windows-msvc)
+        env:
+          RUSTFLAGS: "-C target-feature=+crt-static -C link-arg=/SUBSYSTEM:CONSOLE,6.01"
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo +nightly build --release -Z build-std=std --target x86_64-win7-windows-msvc -p launcher -p usb-builder
+
+      - name: Audit PE imports for Windows 7 SP1 compatibility
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $dumpbin = Get-ChildItem -Path "$vsPath\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1 -ExpandProperty FullName
+          foreach ($bin in @("launcher.exe", "usb-builder.exe")) {
+            $exePath = "target/x86_64-win7-windows-msvc/release/$bin"
+            $out = & $dumpbin /headers /imports $exePath | Out-String
+            foreach ($forbidden in @("bcryptprimitives.dll", "api-ms-win-core-synch-l1-2-0.dll", "VCRUNTIME140.dll", "api-ms-win-crt-", "ProcessPrng", "WaitOnAddress", "GetSystemTimePreciseAsFileTime")) {
+              if ($out -match [regex]::Escape($forbidden)) {
+                throw "Windows 8+ or dynamic UCRT dependency '$forbidden' detected in $exePath"
+              }
+            }
+            Write-Host "Verified Windows 7 SP1 clean PE imports for $exePath"
+          }
+
+      - name: Package Windows 7 Legacy archive (.zip)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stage = "ark-ai-$($env:GITHUB_REF_NAME)-windows7-legacy-x86_64"
+          New-Item -ItemType Directory -Force -Path "$stage/docs/assets", "dist" | Out-Null
+          Copy-Item "target/x86_64-win7-windows-msvc/release/launcher.exe" "$stage/"
+          Copy-Item "target/x86_64-win7-windows-msvc/release/usb-builder.exe" "$stage/"
+          Copy-Item "LICENSE", "README.md", "THIRD_PARTY_NOTICES.md" "$stage/"
+          Copy-Item "docs/README.es.md", "docs/manifest.example.toml", "docs/catalog.example.toml", "docs/catalog.master.toml" "$stage/docs/"
+          Copy-Item "docs/assets/logo.svg" "$stage/docs/assets/"
+          Compress-Archive -Path $stage -DestinationPath "dist/$stage.zip" -Force
+
+      - name: Upload Windows 7 Legacy release archive
+        uses: actions/upload-artifact@v5
+        with:
+          name: release-windows7-legacy-x86_64
+          path: dist/*
+          if-no-files-found: error
+
   publish:
     name: Publish GitHub Release
-    needs: build
+    needs: [build, build-win7]
     runs-on: ubuntu-latest
 
     steps:

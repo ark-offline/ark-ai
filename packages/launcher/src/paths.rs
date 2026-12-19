@@ -78,12 +78,16 @@ pub fn candidate_engine_binaries_for_os(
         } else {
             "llama-server"
         };
-        vec![
+        let mut candidates = vec![
             engines_root.join(backend_sub).join(bin),
             engines_root.join("llama-cpp").join(backend_sub).join(bin),
             engines_root.join("llama-cpp").join(bin),
-            engines_root.join(bin),
-        ]
+        ];
+        if !is_windows {
+            candidates.push(engines_root.join("metal").join(bin));
+        }
+        candidates.push(engines_root.join(bin));
+        candidates
     } else {
         let bin = if is_windows {
             format!("{normalized}.exe")
@@ -398,7 +402,17 @@ mod tests {
             legacy_flat
         );
 
-        // 4) Layout `engines/strata/strata` se resuelve limpiamente
+        // 4) Layout `engines/metal/llama-server` en Unix/macOS se autodescubre antes del fallback plano
+        let metal_dir = tmp_root.join("engines").join("metal");
+        fs::create_dir_all(&metal_dir).unwrap();
+        let metal_bin = metal_dir.join("llama-server");
+        fs::write(&metal_bin, b"DUMMY_METAL").unwrap();
+        assert_eq!(
+            resolve_engine_binary_for_os(&tmp_root, "llama-cpp", ComputeBackend::CpuGeneric, false),
+            metal_bin
+        );
+
+        // 5) Layout `engines/strata/strata` se resuelve limpiamente
         let strata_dir = tmp_root.join("engines").join("strata");
         fs::create_dir_all(&strata_dir).unwrap();
         let strata_bin = strata_dir.join("strata");
