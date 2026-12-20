@@ -1,26 +1,26 @@
 <img src="docs/assets/logo.svg" alt="Ark" width="64" />
 
-# `ark-ai` (`v1.4.0`)
+# `ark-ai` (`v1.4.1`)
 
 **English** | **[Español](docs/README.es.md)**
 
 [![CI](https://github.com/ark-offline/ark-ai/actions/workflows/ci.yml/badge.svg)](.github/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Rust: Edition 2024](https://img.shields.io/badge/Rust-Edition_2024-orange.svg)](Cargo.toml)
-[![Version: 1.4.0](https://img.shields.io/badge/version-1.4.0-success.svg)](CHANGELOG.md)
+[![Version: 1.4.1](https://img.shields.io/badge/version-1.4.1-success.svg)](CHANGELOG.md)
 
 > **100 % air-gapped, read-only USB AI & offline knowledge vault written in pure Rust.**
 > Runs zero-install from removable media with `0 %` external network traffic at runtime (`127.0.0.1` loopback), automatic hardware probing, hybrid SQLite RAG, multi-engine inference, and graceful degradation when no GPU or LLM is present.
 
 ---
 
-## Verified Binary Footprint (`v1.4.0` `--release`)
+## Verified Binary Footprint (`v1.4.1` `--release`)
 
-| Metric | Measured Result (`v1.4.0`) | Scope & Notes |
+| Metric | Measured Result (`v1.4.1`) | Scope & Notes |
 | :--- | :--- | :--- |
 | **`launcher.exe`** (`--release`) | **`5.72 MiB`** (`6.00 MB` / `6,001,664` bytes) | Embedded web UI, `axum` server, `rusqlite` (`bundled`), `hw-probe`, `tier-selector`, OpenAI API proxy, SVG QR |
 | **`usb-builder.exe`** (`--release`) | **`3.10 MiB`** (`3.26 MB` / `3,255,296` bytes) | Document ingestion (`lopdf` + FTS5 + 256-dim vectors), USB packager, `CHECKSUMS.sha256` generator & verifier |
-| **Workspace Test Suite** | **`71 / 71` passing** (`0` failed, `0` ignored) | `hw-probe` (7), `launcher` (33), `rag-engine` (11), `tier-selector` (12), `usb-builder` (8) on Windows x86_64 |
+| **Workspace Test Suite** | **`72 / 72` passing** (`0` failed, `0` ignored) | `hw-probe` (7), `launcher` (34), `rag-engine` (11), `tier-selector` (12), `usb-builder` (8) on Windows x86_64 |
 | **Production Safety Audit** | **`0` `.unwrap()` / `.expect()` / `panic!()`** | Verified across non-test code in all 5 workspace crates; `clippy --all-targets -- -D warnings` clean |
 
 <details>
@@ -40,7 +40,7 @@ Measured on Windows x86_64 (`rustc 1.99.1`, **AMD Ryzen 5 5600G** `6C/12T` `AVX2
 
 ---
 
-## Key Capabilities (`v1.0.0` → `v1.4.0`)
+## Key Capabilities (`v1.0.0` → `v1.4.1`)
 
 - **Hardware Auto-Probe & Anti-OOM Tiering ([`core/hw-probe`](core/hw-probe), [`core/tier-selector`](core/tier-selector)):**
   Detects RAM, physical/logical CPU cores, AVX2/AVX-512 flags, Vulkan availability, NVIDIA GPUs (`nvidia-smi`), and AMD/Intel GPUs natively via Win32 `DXGI` on Windows and `/sys/class/drm` (`sysfs`) on Linux. Selects compute backend (`cuda`, `vulkan`, `cpu-avx2`, `cpu-generic`, `bitnet`), thread count (`-t`), safe GPU layer offload (`-ngl`), and context size (`-c`) to prevent out-of-memory crashes, marking models as `Optimal`, `Partial`, or `Incompatible`.

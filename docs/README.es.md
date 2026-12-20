@@ -1,6 +1,6 @@
 <img src="assets/logo.svg" alt="Ark" width="64" />
 
-# `ark-ai` (`v1.4.0`)
+# `ark-ai` (`v1.4.1`)
 
 > **Kit portable de IA y conocimiento de supervivencia 100 % offline en Rust, con arquitectura Multi-Engine (`llama-cpp` + `strata`), API local OpenAI-compatible (`/v1/chat/completions`), visión multimodal (`mmproj`), personas tácticas offline, autodetección nativa de GPUs NVIDIA/AMD/Intel, búsqueda híbrida (`FTS5` + vectorial local), Kiwix (`.zim`), Modo Servidor LAN con QR offline y 0 % dependencias de red en runtime.**
 
@@ -8,7 +8,7 @@
 
 [![CI](https://github.com/ark-offline/ark-ai/actions/workflows/ci.yml/badge.svg)](../.github/workflows/ci.yml)
 [![Release](https://github.com/ark-offline/ark-ai/actions/workflows/release.yml/badge.svg)](../.github/workflows/release.yml)
-[![Version: 1.4.0](https://img.shields.io/badge/version-1.4.0-success.svg)](../CHANGELOG.md)
+[![Version: 1.4.1](https://img.shields.io/badge/version-1.4.1-success.svg)](../CHANGELOG.md)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](../LICENSE)
 
 ---
@@ -69,7 +69,7 @@ El flujo oficial de GitHub Releases ([`.github/workflows/release.yml`](../.githu
 
 ---
 
-## Inicio Rápido (`v1.4.0`)
+## Inicio Rápido (`v1.4.1`)
 
 ### Ejecutar el `launcher` desde código fuente
 
@@ -165,19 +165,19 @@ ark-ai/
     ├── catalog.example.toml  # Plantilla básica de catálogo multi-modelo
     ├── catalog.master.toml   # Catálogo maestro Multi-Engine por tier/tamaño USB (16-128 GB)
     ├── manifest.example.toml # Plantilla declarativa para armar distribuciones USB
-    ├── ROADMAP.md            # Hitos v1.0.0 -> v1.4.0
+    ├── ROADMAP.md            # Hitos v1.0.0 -> v1.4.1
     └── IDEAS.md              # Decisiones arquitectónicas y tecnologías descartadas/aprobadas
 ```
 
 ---
 
-## Mediciones Reales (`v0.1.0` — `v1.4.0`)
+## Mediciones Reales (`v0.1.0` — `v1.4.1`)
 
-Mediciones empíricas obtenidas sobre Windows x86_64 (`rustc 1.99.1`, **AMD Ryzen 5 5600G** `6C/12T` `AVX2` + **AMD Radeon Graphics**, **16,174 MB RAM**, **NVIDIA GeForce GTX 1650 `4,096 MB` VRAM**):
+Mediciones empíricas obtenidas sobre Windows x86_64 (`rustc 1.99.1`, **AMD Ryzen 5 5600G** `6C/12T` `AVX2` + **AMD Radeon Graphics**, **16,174 MB RAM**, **NVIDIA GeForce GTX 1650 `4,096 MB` VRAM**; suite de tests del workspace: **`72 / 72` en verde**, incluyendo `launcher` con `34` tests):
 
 | Versión | Binarios Release (`launcher` / `usb-builder`) | Arranque `launcher` a HTTP 200 | RAM Idle `launcher` (Private / Working Set) | Latencia `GET /api/search` (FTS5) | Capacidades Clave |
 | :---: | :---: | :---: | :---: | :---: | :--- |
-| **`v1.4.0`** | **`5.72 MiB`** (`6.00 MB`) / **`3.10 MiB`** (`3.26 MB`) | *(pendiente medición en frío)* | *(pendiente medición en hardware)* | *(pendiente medición en hardware)* | Multi-Engine (`llama-cpp` + `strata`), API `/v1/*` OpenAI, Visión `mmproj` + `image_data_url`, Personas y plugins aislados Tor/Android |
+| **`v1.4.1`** | **`5.72 MiB`** (`6.00 MB`) / **`3.10 MiB`** (`3.26 MB`) | *(pendiente medición en frío)* | *(pendiente medición en hardware)* | *(pendiente medición en hardware)* | UI modular minimalista, releases multiplataforma (`musl`, macOS, Win7/10/11), Multi-Engine (`llama-cpp` + `strata`), API `/v1/*` OpenAI, Visión `mmproj` y Personas |
 | `v1.3.0` | `5.59 MiB` (`5.86 MB`) / `3.06 MiB` (`3.21 MB`) | **1,196 ms** *(con SQLite RO + DXGI + `nvidia-smi`)* | **7.81 MiB** / **21.27 MiB** *(con DB activa)* | **1.14 ms** *(promedio 3 corridas)* | GPUs AMD/Intel (DXGI/`sysfs`), Búsqueda Híbrida RRF (`SCHEMA_VERSION = 2`, retrocompatible `v1` RO) y Kiwix opcional |
 | `v1.2.0` | `5.42 MiB` (`5.69 MB`) / `3.04 MiB` (`3.19 MB`) | `1,196 ms` *(con SQLite RO + `nvidia-smi`)* | `7.81 MiB` / `21.27 MiB` *(con DB activa)* | `1.14 ms` *(promedio 3 corridas)* | Modo Servidor LAN (PIN + QR SVG + cola `Semaphore`), visor PDF `#page=X` y exportar `.md` |
 | `v1.1.0` | `4.63 MiB` (`4.85 MB`) / `2.98 MiB` (`3.13 MB`) | `1,196 ms` *(con SQLite RO + `nvidia-smi`)* | `7.81 MiB` / `21.27 MiB` *(con DB activa)* | `1.14 ms` *(promedio 3 corridas)* | Catálogo multi-modelo, hot-swap, streaming SSE y telemetría |
