@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Ark USB Builder · Asistente Local</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='112' fill='%230f0f10'/%3E%3Cpath fill='%23f4f4f5' d='M86.3 107.9Q88 88 103.7 100.4L184.3 163.6Q200 176 220 176H292Q312 176 327.7 163.6L408.3 100.4Q424 88 425.7 107.9L438.3 252.1Q440 272 424.9 285.1L271.1 418.9Q256 432 240.9 418.9L87.1 285.1Q72 272 73.7 252.1Z'/%3E%3Ccircle cx='256' cy='400' r='22' fill='%230f0f10'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/assets/styles.css">
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <svg class="brand-logo" viewBox="0 0 512 512" width="28" height="28" aria-hidden="true">
+          <rect width="512" height="512" rx="112" fill="#18181b" stroke="rgba(255,255,255,0.12)" stroke-width="18"/>
+          <path fill="#f4f4f5" d="M86.3 107.9Q88 88 103.7 100.4L184.3 163.6Q200 176 220 176H292Q312 176 327.7 163.6L408.3 100.4Q424 88 425.7 107.9L438.3 252.1Q440 272 424.9 285.1L271.1 418.9Q256 432 240.9 418.9L87.1 285.1Q72 272 73.7 252.1Z"/>
+          <path fill="#a1a1aa" d="M82.6 281.2Q72 272 85.6 275.4L186.4 300.6Q200 304 205.6 316.8L250.4 419.2Q256 432 245.4 422.8Z"/>
+          <path fill="#a1a1aa" d="M429.4 281.2Q440 272 426.4 275.4L325.6 300.6Q312 304 306.4 316.8L261.6 419.2Q256 432 266.6 422.8Z"/>
+          <path fill="#0f0f10" d="M153.9 241.4Q148 236 155.6 238.4L204.4 253.6Q212 256 207.6 262.7L200.4 273.3Q196 280 190.1 274.6Z"/>
+          <path fill="#0f0f10" d="M358.1 241.4Q364 236 356.4 238.4L307.6 253.6Q300 256 304.4 262.7L311.6 273.3Q316 280 321.9 274.6Z"/>
+          <circle cx="256" cy="400" r="22" fill="#0f0f10"/>
+        </svg>
+        <div>
+          <span class="brand-title">Ark USB Builder</span>
+          <span class="brand-sub">Asistente local · 0 % red externa</span>
+        </div>
+      </div>
+      <button id="shutdown-top-btn" class="ghost-btn" type="button">Cerrar asistente</button>
+    </header>
+
+    <main class="container">
+      <nav class="stepper" aria-label="Pasos de configuración">
+        <button class="step-pill active" type="button" data-step="1"><span>1</span> Perfil</button>
+        <button class="step-pill" type="button" data-step="2"><span>2</span> Contenido</button>
+        <button class="step-pill" type="button" data-step="3"><span>3</span> Destino USB</button>
+        <button class="step-pill" type="button" data-step="4"><span>4</span> Construir</button>
+      </nav>
+
+      <!-- Paso 1: Perfil -->
+      <section id="step-1" class="step-pane active">
+        <h1>Elegí el perfil de tu unidad Ark</h1>
+        <p class="lead">Cada perfil prepara una estructura limpia y recomienda modelos, documentos, mapas y enciclopedias sin descargas automáticas.</p>
+        <div id="preset-grid" class="preset-grid"></div>
+        <div id="preset-detail" class="card detail-card"></div>
+      </section>
+
+      <!-- Paso 2: Contenido -->
+      <section id="step-2" class="step-pane">
+        <h1>Agregá tu contenido local</h1>
+        <p class="lead">Indicá rutas locales de archivos o carpetas (una por línea). También podés soltar archivos sobre cada campo para agregar su nombre como referencia rápida.</p>
+
+        <div class="form-stack">
+          <label class="field">
+            <span class="field-label">Documentos para indexar (<code>.pdf</code>, <code>.md</code>, <code>.txt</code>)</span>
+            <textarea id="docs-input" rows="3" placeholder="Ej.: C:\Manuales\Salud&#10;C:\Manuales\energia.pdf"></textarea>
+          </label>
+
+          <div class="two-col">
+            <label class="field">
+              <span class="field-label">Mapas offline (<code>.pmtiles</code> opcional)</span>
+              <textarea id="maps-input" rows="2" placeholder="Ej.: C:\Mapas\region.pmtiles"></textarea>
+            </label>
+            <label class="field">
+              <span class="field-label">Enciclopedias (<code>.zim</code> opcional)</span>
+              <textarea id="zim-input" rows="2" placeholder="Ej.: C:\Zim\wikimed_es.zim"></textarea>
+            </label>
+          </div>
+
+          <div class="two-col">
+            <label class="field">
+              <span class="field-label">Modelo cuantizado (<code>.gguf</code> opcional)</span>
+              <input id="model-input" type="text" placeholder="Ej.: C:\Modelos\modelo-q4_k_m.gguf">
+            </label>
+            <label class="field">
+              <span class="field-label">Motor local (<code>llama-server</code> opcional)</span>
+              <input id="engine-input" type="text" placeholder="Ej.: C:\Motores\llama-server.exe">
+            </label>
+          </div>
+
+          <div class="two-col">
+            <label class="field">
+              <span class="field-label">Backend del motor</span>
+              <select id="backend-select">
+                <option value="cpu-avx2">CPU AVX2 (compatible estándar)</option>
+                <option value="cuda">CUDA (NVIDIA)</option>
+                <option value="vulkan">Vulkan (AMD / Intel)</option>
+                <option value="cpu-generic">CPU Genérico (equipos antiguos)</option>
+                <option value="bitnet">BitNet</option>
+              </select>
+            </label>
+            <label class="field">
+              <span class="field-label">Binario <code>launcher</code> (autodetectado si está junto al builder)</span>
+              <input id="launcher-input" type="text" placeholder="Ruta completa a launcher o launcher.exe">
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <!-- Paso 3: Destino USB -->
+      <section id="step-3" class="step-pane">
+        <div class="row-between">
+          <div>
+            <h1>Seleccioná la unidad USB destino</h1>
+            <p class="lead">Elegí una unidad montada en 1 clic o escribí una carpeta manual.</p>
+          </div>
+          <button id="refresh-volumes-btn" class="ghost-btn" type="button">Reescanear</button>
+        </div>
+
+        <div id="volumes-grid" class="volumes-grid"></div>
+
+        <label class="field mt-16">
+          <span class="field-label">Ruta de salida exacta</span>
+          <input id="dest-input" type="text" placeholder="Ej.: E:\ark-ai  o  /media/usb/ark-ai">
+        </label>
+      </section>
+
+      <!-- Paso 4: Construir y Verificar -->
+      <section id="step-4" class="step-pane">
+        <h1>Construir y verificar</h1>
+        <p class="lead">Se ejecutará <code>init</code> → copia de contenido → <code>pack</code> → <code>verify</code> en segundo plano generando <code>CHECKSUMS.sha256</code>.</p>
+
+        <div id="summary-bar" class="card summary-bar"></div>
+
+        <div class="build-actions">
+          <button id="start-build-btn" class="primary-btn" type="button">Crear USB Ark</button>
+          <button id="close-done-btn" class="ghost-btn hidden" type="button">Cerrar asistente</button>
+        </div>
+
+        <div id="error-banner" class="banner err hidden" role="alert"></div>
+        <div id="success-banner" class="banner ok hidden" role="status"></div>
+
+        <div id="progress-steps" class="progress-steps"></div>
+
+        <div class="card log-card">
+          <div class="log-head">Registro en tiempo real</div>
+          <pre id="build-logs" class="log-output">Esperando inicio...</pre>
+        </div>
+      </section>
+
+      <footer class="nav-footer">
+        <button id="prev-btn" class="ghost-btn" type="button">Atrás</button>
+        <span id="step-counter" class="step-counter">Paso 1 de 4</span>
+        <button id="next-btn" class="primary-btn" type="button">Siguiente</button>
+      </footer>
+    </main>
+  </div>
+
+  <script src="/assets/app.js"></script>
+</body>
+</html>

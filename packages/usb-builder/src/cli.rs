@@ -6,8 +6,12 @@ use anyhow::{Context, Result, bail};
 
 use crate::presets::UsbPreset;
 
+pub const DEFAULT_WIZARD_PORT: u16 = 8090;
+
 pub const USAGE: &str = "\
 Uso:
+  usb-builder                                         (abre el asistente visual local)
+  usb-builder ui     [--port <u16>] [--no-open]
   usb-builder init   --list-presets
   usb-builder init   --preset <dev|survival|medical> --out <dir>
   usb-builder index  --biblioteca <dir> --db <knowledge.sqlite>
@@ -17,6 +21,7 @@ Uso:
 /// Subcomando seleccionado por el operador.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CliCommand {
+    Ui { port: u16, no_open: bool },
     InitListPresets,
     Init { preset: UsbPreset, out: PathBuf },
     Index { biblioteca: PathBuf, db: PathBuf },
@@ -25,6 +30,7 @@ pub enum CliCommand {
 }
 
 /// Parsea los argumentos de línea de comandos (omitiendo `argv[0]`).
+/// Sin argumentos inicia el asistente visual local en `127.0.0.1:8090`.
 pub fn parse_cli_args<I, S>(args: I) -> Result<CliCommand>
 where
     I: IntoIterator<Item = S>,
@@ -32,16 +38,57 @@ where
 {
     let mut iter = args.into_iter();
     let Some(sub_raw) = iter.next() else {
-        bail!("Se requiere un subcomando.\n{USAGE}");
+        return Ok(CliCommand::Ui {
+            port: DEFAULT_WIZARD_PORT,
+            no_open: false,
+        });
     };
 
     match sub_raw.as_ref() {
+        "ui" => parse_ui_args(iter),
         "init" => parse_init_args(iter),
         "index" => parse_index_args(iter),
         "pack" => parse_pack_args(iter),
         "verify" => parse_verify_args(iter),
         other => bail!("Subcomando desconocido `{other}`.\n{USAGE}"),
     }
+}
+
+fn parse_ui_args<I, S>(mut iter: I) -> Result<CliCommand>
+where
+    I: Iterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut port = DEFAULT_WIZARD_PORT;
+    let mut no_open = false;
+
+    while let Some(raw) = iter.next() {
+        let arg = raw.as_ref();
+        if arg == "--no-open" || arg == "--no-browser" {
+            no_open = true;
+        } else if arg == "--port" {
+            let val = iter
+                .next()
+                .context("Falta el número de puerto después de `--port`")?;
+            port = parse_port(val.as_ref())?;
+        } else if let Some(val) = arg.strip_prefix("--port=") {
+            port = parse_port(val)?;
+        } else {
+            bail!("Opción no reconocida en `ui`: `{arg}`.\n{USAGE}");
+        }
+    }
+
+    Ok(CliCommand::Ui { port, no_open })
+}
+
+fn parse_port(raw: &str) -> Result<u16> {
+    let port: u16 = raw
+        .parse()
+        .with_context(|| format!("Puerto inválido `{raw}`: debe ser un entero entre 1 y 65535"))?;
+    if port == 0 {
+        bail!("El puerto no puede ser 0");
+    }
+    Ok(port)
 }
 
 fn parse_init_args<I, S>(mut iter: I) -> Result<CliCommand>
@@ -237,8 +284,27 @@ mod tests {
     }
 
     #[test]
+    fn parses_ui_default_and_explicit_flags() {
+        assert_eq!(
+            parse_cli_args(Vec::<&str>::new()).unwrap(),
+            CliCommand::Ui {
+                port: DEFAULT_WIZARD_PORT,
+                no_open: false,
+            }
+        );
+        assert_eq!(
+            parse_cli_args(["ui", "--port", "9099", "--no-open"]).unwrap(),
+            CliCommand::Ui {
+                port: 9099,
+                no_open: true,
+            }
+        );
+        assert!(parse_cli_args(["ui", "--port", "0"]).is_err());
+        assert!(parse_cli_args(["ui", "--unknown"]).is_err());
+    }
+
+    #[test]
     fn rejects_missing_flags_or_unknown_subcommand() {
-        assert!(parse_cli_args(Vec::<&str>::new()).is_err());
         assert!(parse_cli_args(["unknown"]).is_err());
         assert!(parse_cli_args(["index", "--biblioteca", "only_one"]).is_err());
         assert!(parse_cli_args(["pack", "--manifest", "m.toml"]).is_err());

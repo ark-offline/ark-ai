@@ -5,7 +5,7 @@ use anyhow::{Context, Result, bail};
 pub const DEFAULT_PORT: u16 = 8080;
 
 pub const USAGE: &str =
-    "Uso: launcher [--port <u16>] [--no-browser] [--lan] [--pin <STRING>] [--no-auth]";
+    "Uso: launcher [--port <u16>] [--no-open | --no-browser] [--lan] [--pin <STRING>] [--no-auth]";
 
 /// Opciones de línea de comandos soportadas por `launcher`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,7 +40,7 @@ where
 
     while let Some(raw) = iter.next() {
         let arg = raw.as_ref();
-        if arg == "--no-browser" {
+        if arg == "--no-browser" || arg == "--no-open" {
             opts.no_browser = true;
         } else if arg == "--lan" {
             opts.lan = true;
@@ -119,6 +119,10 @@ mod tests {
         assert!(no_auth_opts.lan);
         assert!(no_auth_opts.no_auth);
         assert!(no_auth_opts.no_browser);
+
+        let no_open_opts = parse_cli_args(["--no-open", "--port", "8088"]).unwrap();
+        assert!(no_open_opts.no_browser);
+        assert_eq!(no_open_opts.port, 8088);
     }
 
     #[test]

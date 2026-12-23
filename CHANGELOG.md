@@ -6,6 +6,16 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-23
+
+### Added
+- **Experiencia Zero-CLI (Doble Clic) e Ícono Nativo Windows (`packages/launcher` y `packages/usb-builder`):**
+  - Nuevo ícono multi-resolución del zorro [`docs/assets/ark.ico`](docs/assets/ark.ico) (`16`, `32`, `48`, `64` DIB + `256` PNG) generado desde `docs/assets/logo.svg` y embebido mediante `build.rs` + `rc.exe` (solo en targets Windows MSVC, `0` crates externos, compatible con `x86_64-win7-windows-msvc` y `+crt-static`) para `launcher.exe` y `usb-builder.exe`.
+  - Flag `--no-open` en `launcher` (conservando `--no-browser` como alias) para desactivar la auto-apertura del navegador predeterminado del SO (`cmd /C start` en Windows, `open` en macOS, `xdg-open` en Linux) en entornos headless.
+- **Asistente Visual Local (Web Wizard) en `usb-builder`:**
+  - Al ejecutar `usb-builder` sin argumentos (doble clic) o con `usb-builder ui [--port <u16>] [--no-open]`, levanta un servidor HTTP/1.1 ligero en `127.0.0.1:8090` (o puerto libre) basado únicamente en `std::net` (sin `tokio`/`axum`, `0 %` tráfico externo) con la misma estética oscura minimalista (`#0f0f10`) embebida con `include_str!`.
+  - Flujo guiado en 4 pasos: **1) Perfil** (`dev`, `survival`, `medical`, `custom`), **2) Contenido** (documentos, mapas `.pmtiles`, `.zim`, `.gguf`, motor y `launcher` autodetectado), **3) Destino USB** (detector automático de unidades montadas en Windows/Linux/macOS + ruta manual), **4) Construir y Verificar** (`init` → copia → `pack` → `verify` en segundo plano con progreso en vivo, resumen `CHECKSUMS.sha256` y cierre limpio desde la interfaz).
+
 ## [1.5.0] - 2026-12-23
 
 ### Added

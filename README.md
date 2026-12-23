@@ -1,35 +1,42 @@
 <img src="docs/assets/logo.svg" alt="Ark" width="64" />
 
-# `ark-ai` (`v1.5.0`)
+# `ark-ai` (`v1.6.0`)
 
 **English** | **[Español](docs/README.es.md)**
 
 [![CI](https://github.com/ark-offline/ark-ai/actions/workflows/ci.yml/badge.svg)](.github/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Rust: Edition 2024](https://img.shields.io/badge/Rust-Edition_2024-orange.svg)](Cargo.toml)
-[![Version: 1.5.0](https://img.shields.io/badge/version-1.5.0-success.svg)](CHANGELOG.md)
+[![Version: 1.6.0](https://img.shields.io/badge/version-1.6.0-success.svg)](CHANGELOG.md)
 
-> **100 % air-gapped, read-only USB AI & offline knowledge vault written in pure Rust.**
-> Runs zero-install from removable media with `0 %` external network traffic at runtime (`127.0.0.1` loopback), automatic hardware probing, hybrid + ephemeral RAM SQLite RAG, multi-engine inference, single-file `.pmtiles` offline maps, and graceful degradation when no GPU or LLM is present.
+> **100 % air-gapped, double-click ready, read-only USB AI & offline knowledge vault written in pure Rust.**
+> Runs zero-install from removable media with `0 %` external network traffic at runtime (`127.0.0.1` loopback), native fox icon on Windows executables, a 4-step visual Web Wizard in `usb-builder`, automatic browser launch in `launcher`, hybrid + ephemeral RAM SQLite RAG, multi-engine inference, and single-file `.pmtiles` offline maps.
 
 ---
 
-## Verified Binary Footprint (`v1.5.0` `--release`)
+## Zero-CLI Double-Click Flow (`v1.6.0`)
 
-| Metric | Measured Result (`v1.5.0`) | Scope & Notes |
+- **Create a USB (`usb-builder`):** Double-click `usb-builder.exe` (or run `./usb-builder` / `usb-builder ui`) to launch the embedded 4-step dark minimalist Web Wizard on `127.0.0.1:8090` — choose a preset (`dev`, `survival`, `medical`, `custom`), add local documents/maps/ZIM/models, pick a mounted drive in 1 click, and run `init` → `pack` → `verify` with live progress and `CHECKSUMS.sha256` verification. Existing CLI commands (`init`, `index`, `pack`, `verify`) remain intact for automation.
+- **Launch Ark (`launcher`):** Double-click `launcher.exe` (or `./launcher`) to auto-probe hardware, start local services on `127.0.0.1`, and automatically open the web console in your default browser. Pass `--no-open` (or `--no-browser`) for headless environments.
+
+---
+
+## Verified Binary Footprint (`v1.6.0` `--release`)
+
+| Metric | Measured Result (`v1.6.0`) | Scope & Notes |
 | :--- | :--- | :--- |
-| **`launcher.exe`** (`--release`) | **`6.74 MiB`** (`7.07 MB` / `7,065,088` bytes) | Modular web UI + PMTiles v3 viewer, `axum`, `rusqlite` (`bundled`), `:memory:` session RAG, HTTP `Range` maps, OpenAI `/v1` proxy, benchmark, SVG QR |
-| **`usb-builder.exe`** (`--release`) | **`3.16 MiB`** (`3.32 MB` / `3,316,224` bytes) | Curated `init --preset`, document ingestion (`lopdf` + FTS5 + 256-dim vectors), USB packager, `CHECKSUMS.sha256` generator & verifier |
-| **Workspace Test Suite** | **`80 / 80` passing** (`0` failed, `0` ignored) | `hw-probe` (7), `launcher` (39), `rag-engine` (12), `tier-selector` (12), `usb-builder` (10) on Windows x86_64 |
+| **Workspace Test Suite** | **`83 / 83` passing** (`0` failed, `0` ignored) | `hw-probe` (7), `launcher` (39), `rag-engine` (12), `tier-selector` (12), `usb-builder` (13) on Windows x86_64 |
 | **Production Safety Audit** | **`0` `.unwrap()` / `.expect()` / `panic!()`** | Verified across non-test code in all 5 workspace crates; `clippy --all-targets -- -D warnings` clean |
+| **Windows Native Icon** | **`docs/assets/ark.ico`** (`34.5 KiB`, 5 frames) | Embedded via `build.rs` + `rc.exe` (`16/32/48/64` DIB + `256` PNG), Win7/10/11 compatible |
 
 <details>
-<summary>Historical Empirical Benchmarks (<code>v0.1.0</code> – <code>v1.4.1</code> on Windows x86_64 host)</summary>
+<summary>Historical Empirical Benchmarks (<code>v0.1.0</code> – <code>v1.5.0</code> on Windows x86_64 host)</summary>
 
 Measured on Windows x86_64 (`rustc 1.99.1`, **AMD Ryzen 5 5600G** `6C/12T` `AVX2` + **AMD Radeon Graphics**, **16,174 MB RAM**, **NVIDIA GeForce GTX 1650 `4,096 MB` VRAM**):
 
 | Version | Release Binaries (`launcher` / `usb-builder`) | Cold Start to HTTP 200 | Idle RAM (`Private` / `Working Set`) | `GET /api/search` Latency |
 | :---: | :---: | :---: | :---: | :---: |
+| `v1.5.0` | `6.74 MiB` / `3.16 MiB` | `1,196 ms` | `7.81 MiB` / `21.27 MiB` | `1.14 ms` |
 | `v1.4.1` | `5.72 MiB` / `3.10 MiB` | `1,196 ms` | `7.81 MiB` / `21.27 MiB` | `1.14 ms` |
 | `v1.3.0` | `5.59 MiB` / `3.06 MiB` | `1,196 ms` *(SQLite RO + DXGI + `nvidia-smi`)* | `7.81 MiB` / `21.27 MiB` *(with DB)* | `1.14 ms` *(3-run average)* |
 | `v1.2.0` | `5.42 MiB` / `3.04 MiB` | `1,196 ms` | `7.81 MiB` / `21.27 MiB` | `1.14 ms` |
@@ -137,13 +144,16 @@ cargo run --release -p launcher
 # Collaborative offline LAN mode (generates 6-digit PIN + offline SVG QR code)
 cargo run --release -p launcher -- --lan
 
-# Headless / custom port
-cargo run --release -p launcher -- --no-browser --port 8089
+# Headless / custom port (suppress browser auto-open)
+cargo run --release -p launcher -- --no-open --port 8089
 ```
 
 ### Build & Verify a Portable USB Bundle (`usb-builder`)
 
 ```bash
+# Double-click usb-builder.exe OR launch the local 4-step Web Wizard from terminal
+cargo run --release -p usb-builder -- ui
+
 # 0. List curated offline USB presets (`dev`, `survival`, `medical`) and initialize a clean staging directory
 cargo run --release -p usb-builder -- init --list-presets
 cargo run --release -p usb-builder -- init --preset survival --out ./staging-survival

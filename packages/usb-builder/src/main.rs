@@ -5,17 +5,22 @@ mod cli;
 mod manifest;
 mod packager;
 mod presets;
+mod wizard;
 
 use anyhow::Result;
 
 use crate::cli::{CliCommand, parse_cli_args};
 use crate::packager::{run_index, run_pack, run_verify};
 use crate::presets::{format_presets_listing, run_init_preset};
+use crate::wizard::run_wizard_server;
 
 fn main() -> Result<()> {
     let command = parse_cli_args(std::env::args().skip(1))?;
 
     match command {
+        CliCommand::Ui { port, no_open } => {
+            run_wizard_server(port, no_open)?;
+        }
         CliCommand::InitListPresets => {
             print!("{}", format_presets_listing());
         }
@@ -620,5 +625,133 @@ sha256 = "{extra_map_sha}"
                 .is_file()
         );
         assert!(run_verify(&packed_usb).is_ok());
+    }
+
+    #[test]
+    fn wizard_assets_contain_zero_external_network_references() {
+        for (name, asset) in [
+            ("index.html", crate::wizard::WIZARD_INDEX_HTML),
+            ("styles.css", crate::wizard::WIZARD_STYLES_CSS),
+            ("app.js", crate::wizard::WIZARD_APP_JS),
+        ] {
+            let lower = asset.to_ascii_lowercase();
+            assert!(
+                !lower.contains("https://"),
+                "{name} no debe contener https://"
+            );
+            assert!(
+                !lower.contains("http://"),
+                "{name} no debe contener http://"
+            );
+            assert!(!lower.contains("fonts.googleapis"));
+            assert!(!lower.contains("unpkg"));
+            assert!(!lower.contains("jsdelivr"));
+            assert!(!lower.contains("cdnjs"));
+        }
+    }
+
+    #[test]
+    fn wizard_api_lists_presets_volumes_runs_build_flow_and_shuts_down() {
+        use crate::wizard::{WizardBuildRequest, WizardJobSnapshot, WizardState, dispatch_request};
+
+        let state = WizardState::new();
+
+        // 1) GET /api/wizard/presets devuelve dev, survival, medical y custom
+        let (st_presets, ct_presets, body_presets) =
+            dispatch_request("GET", "/api/wizard/presets", &[], &state);
+        assert_eq!(st_presets, 200);
+        assert!(ct_presets.contains("application/json"));
+        let presets_json: serde_json::Value = serde_json::from_slice(&body_presets).unwrap();
+        let slugs: Vec<&str> = presets_json["presets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|p| p["slug"].as_str())
+            .collect();
+        assert_eq!(slugs, vec!["dev", "survival", "medical", "custom"]);
+
+        // 2) GET /api/wizard/volumes devuelve respuesta estructurada válida
+        let (st_vols, _, body_vols) = dispatch_request("GET", "/api/wizard/volumes", &[], &state);
+        assert_eq!(st_vols, 200);
+        let vols_json: serde_json::Value = serde_json::from_slice(&body_vols).unwrap();
+        assert!(vols_json["volumes"].is_array());
+        assert!(vols_json["platform"].is_string());
+
+        // 3) GET / y assets estáticos responden 200
+        assert_eq!(dispatch_request("GET", "/", &[], &state).0, 200);
+        assert_eq!(
+            dispatch_request("GET", "/assets/styles.css", &[], &state).0,
+            200
+        );
+        assert_eq!(
+            dispatch_request("GET", "/assets/app.js", &[], &state).0,
+            200
+        );
+        assert_eq!(dispatch_request("GET", "/favicon.ico", &[], &state).0, 200);
+
+        // 4) POST /api/wizard/build rechaza preset inválido y destino vacío
+        let bad_req = serde_json::to_vec(&WizardBuildRequest {
+            preset: "nope".to_string(),
+            dest_dir: "/tmp/x".to_string(),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(
+            dispatch_request("POST", "/api/wizard/build", &bad_req, &state).0,
+            400
+        );
+
+        // 5) Flujo real init -> content -> pack -> verify desde POST /api/wizard/build
+        let tmp = TempUsbTestDir::new("v160_wizard_build");
+        let launcher_name = if cfg!(target_os = "windows") {
+            "launcher.exe"
+        } else {
+            "launcher"
+        };
+        let launcher_file = tmp.path.join(launcher_name);
+        fs::write(&launcher_file, b"WIZARD_LAUNCHER_BIN").unwrap();
+
+        let doc_file = tmp.path.join("manual_radio.md");
+        fs::write(&doc_file, "Canal 16 VHF 156.8 MHz.").unwrap();
+
+        let map_file = tmp.path.join("region.pmtiles");
+        fs::write(&map_file, b"PMTiles\x03_WIZARD_MAP").unwrap();
+
+        let dest_dir = tmp.path.join("usb_out");
+        let build_req = serde_json::to_vec(&WizardBuildRequest {
+            preset: "survival".to_string(),
+            dest_dir: dest_dir.to_string_lossy().to_string(),
+            launcher_path: Some(launcher_file.to_string_lossy().to_string()),
+            docs_paths: vec![doc_file.to_string_lossy().to_string()],
+            maps_paths: vec![map_file.to_string_lossy().to_string()],
+            ..Default::default()
+        })
+        .unwrap();
+
+        let (st_build, _, _) = dispatch_request("POST", "/api/wizard/build", &build_req, &state);
+        assert_eq!(st_build, 202);
+
+        let mut final_snap: Option<WizardJobSnapshot> = None;
+        for _ in 0..100 {
+            let (_, _, job_bytes) = dispatch_request("GET", "/api/wizard/job", &[], &state);
+            let snap: WizardJobSnapshot = serde_json::from_slice(&job_bytes).unwrap();
+            if snap.state == "done" || snap.state == "error" {
+                final_snap = Some(snap);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+
+        let snap = final_snap.expect("el job del wizard debe finalizar en < 3s");
+        assert_eq!(snap.state, "done", "error inesperado: {:?}", snap.error);
+        assert_eq!(snap.indexed_docs, Some(1));
+        assert!(snap.verified_files.unwrap_or(0) >= 7);
+        assert!(dest_dir.join(CHECKSUMS_FILENAME).is_file());
+        assert!(run_verify(&dest_dir).is_ok());
+
+        // 6) POST /api/wizard/shutdown activa la bandera de cierre limpio
+        let (st_down, _, _) = dispatch_request("POST", "/api/wizard/shutdown", &[], &state);
+        assert_eq!(st_down, 200);
+        assert!(state.shutdown.load(std::sync::atomic::Ordering::SeqCst));
     }
 }
