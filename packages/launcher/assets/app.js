@@ -32,10 +32,12 @@
 
   const segChatBtn = document.getElementById('seg-chat');
   const segSearchBtn = document.getElementById('seg-search');
+  const segMapsBtn = document.getElementById('seg-maps');
   const segKiwixBtn = document.getElementById('seg-kiwix');
 
   const viewChat = document.getElementById('view-chat');
   const viewSearch = document.getElementById('view-search');
+  const viewMaps = document.getElementById('view-maps');
   const viewKiwix = document.getElementById('view-kiwix');
 
   const modelPicker = document.getElementById('model-picker');
@@ -85,6 +87,24 @@
   const kiwixIframe = document.getElementById('kiwix-iframe');
   const kiwixFilesLabel = document.getElementById('kiwix-files-label');
   const kiwixReloadBtn = document.getElementById('kiwix-reload-btn');
+
+  const mapsFileSelect = document.getElementById('maps-file-select');
+  const mapsTypeBadge = document.getElementById('maps-type-badge');
+  const mapsZoomBadge = document.getElementById('maps-zoom-badge');
+  const mapsBoundsBadge = document.getElementById('maps-bounds-badge');
+  const mapsZoomControls = document.getElementById('maps-zoom-controls');
+  const mapsZoomOutBtn = document.getElementById('maps-zoom-out-btn');
+  const mapsZoomInBtn = document.getElementById('maps-zoom-in-btn');
+  const mapsCurrentZoomEl = document.getElementById('maps-current-zoom');
+  const mapsResetViewBtn = document.getElementById('maps-reset-view-btn');
+  const mapsReloadBtn = document.getElementById('maps-reload-btn');
+  const mapsEmptyState = document.getElementById('maps-empty-state');
+  const mapsStageWrap = document.getElementById('maps-stage-wrap');
+  const mapsCanvas = document.getElementById('maps-canvas');
+  const mapsVectorNotice = document.getElementById('maps-vector-notice');
+  const mapsErrorNotice = document.getElementById('maps-error-notice');
+  const mapsCoordsHud = document.getElementById('maps-coords-hud');
+  const mapsAttributionHud = document.getElementById('maps-attribution-hud');
 
   const systemModal = document.getElementById('system-modal');
   const systemModalClose = document.getElementById('system-modal-close');
@@ -153,6 +173,7 @@
     [
       { btn: segChatBtn, pane: viewChat, name: 'chat' },
       { btn: segSearchBtn, pane: viewSearch, name: 'search' },
+      { btn: segMapsBtn, pane: viewMaps, name: 'maps' },
       { btn: segKiwixBtn, pane: viewKiwix, name: 'kiwix' }
     ].forEach(function (item) {
       const active = item.name === viewName;
@@ -164,6 +185,9 @@
     if (viewName === 'kiwix' && !kiwixLoaded) {
       kiwixIframe.src = '/api/kiwix/';
       kiwixLoaded = true;
+    }
+    if (viewName === 'maps') {
+      ensureMapsInitialized();
     }
     if (viewName === 'search') {
       setTimeout(function () { searchInput.focus(); }, 40);
@@ -1685,8 +1709,829 @@
   }
 
   async function refreshAll() {
-    await Promise.all([loadLanInfo(), loadStatus(), loadModels(), loadTelemetry(), loadSessionDocs()]);
+    await Promise.all([
+      loadLanInfo(),
+      loadStatus(),
+      loadModels(),
+      loadTelemetry(),
+      loadSessionDocs(),
+      loadMapsCatalog(false)
+    ]);
     renderIdeAgentPanel();
+  }
+
+  // =========================================================================
+  // Lector PMTiles v3 en JS Puro + Visor Interactivo Pan/Zoom (0 % Red Externa)
+  // =========================================================================
+  const PMTILES_HEADER_BYTES = 127;
+  const PMTILES_INITIAL_RANGE_BYTES = 16384;
+  const MAP_TILE_SIZE = 256;
+  const MAX_MERCATOR_LAT = 85.05112878;
+  const MAX_TILE_CACHE_ENTRIES = 240;
+
+  let mapsFiles = [];
+  let mapsInitialized = false;
+  let activePmArchive = null;
+  let mapView = {
+    zoom: 2,
+    centerLon: 0,
+    centerLat: 0,
+    dragging: false,
+    lastClientX: 0,
+    lastClientY: 0,
+    rafPending: false
+  };
+  let rasterTileCache = new Map();
+  let vectorEntryCache = new Map();
+
+  function clampNum(val, minVal, maxVal) {
+    return Math.max(minVal, Math.min(maxVal, val));
+  }
+
+  function lonToNormX(lon) {
+    return (lon + 180) / 360;
+  }
+
+  function latToNormY(lat) {
+    const clamped = clampNum(lat, -MAX_MERCATOR_LAT, MAX_MERCATOR_LAT);
+    const rad = (clamped * Math.PI) / 180;
+    const sin = Math.sin(rad);
+    return 0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI);
+  }
+
+  function normXToLon(nx) {
+    const wrapped = ((nx % 1) + 1) % 1;
+    return wrapped * 360 - 180;
+  }
+
+  function normYToLat(ny) {
+    const clamped = clampNum(ny, 0, 1);
+    const n = Math.PI - 2 * Math.PI * clamped;
+    return (180 / Math.PI) * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
+  }
+
+  function readUint64LE(view, offset) {
+    const lo = view.getUint32(offset, true);
+    const hi = view.getUint32(offset + 4, true);
+    return hi * 4294967296 + lo;
+  }
+
+  function tileTypeLabel(code) {
+    if (code === 1) return 'Vector MVT';
+    if (code === 2) return 'Raster PNG';
+    if (code === 3) return 'Raster JPEG';
+    if (code === 4) return 'Raster WebP';
+    if (code === 5) return 'Raster AVIF';
+    return 'Tipo ' + code;
+  }
+
+  function tileMimeForType(code) {
+    if (code === 2) return 'image/png';
+    if (code === 3) return 'image/jpeg';
+    if (code === 4) return 'image/webp';
+    if (code === 5) return 'image/avif';
+    return 'application/octet-stream';
+  }
+
+  function isRasterTileType(code) {
+    return code === 2 || code === 3 || code === 4 || code === 5;
+  }
+
+  function stripHtmlTagsToPlain(raw) {
+    return String(raw || '')
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function parsePmTilesV3Header(uint8) {
+    if (!uint8 || uint8.byteLength < PMTILES_HEADER_BYTES) {
+      throw new Error('Encabezado incompleto (< 127 bytes).');
+    }
+    const magic = String.fromCharCode(
+      uint8[0], uint8[1], uint8[2], uint8[3], uint8[4], uint8[5], uint8[6]
+    );
+    if (magic !== 'PMTiles') {
+      throw new Error('Firma inválida: el archivo no comienza con magic "PMTiles".');
+    }
+    const view = new DataView(uint8.buffer, uint8.byteOffset, uint8.byteLength);
+    const specVersion = view.getUint8(7);
+    if (specVersion !== 3) {
+      throw new Error('Versión PMTiles v' + specVersion + ' no soportada (se requiere PMTiles v3).');
+    }
+
+    const minZoom = view.getUint8(100);
+    const maxZoom = Math.max(minZoom, view.getUint8(101));
+    const minLon = view.getInt32(102, true) / 1e7;
+    const minLat = view.getInt32(106, true) / 1e7;
+    const maxLon = view.getInt32(110, true) / 1e7;
+    const maxLat = view.getInt32(114, true) / 1e7;
+    const rawCenterZoom = view.getUint8(118);
+    const rawCenterLon = view.getInt32(119, true) / 1e7;
+    const rawCenterLat = view.getInt32(123, true) / 1e7;
+
+    return {
+      specVersion: specVersion,
+      rootDirOffset: readUint64LE(view, 8),
+      rootDirLength: readUint64LE(view, 16),
+      jsonMetadataOffset: readUint64LE(view, 24),
+      jsonMetadataLength: readUint64LE(view, 32),
+      leafDirsOffset: readUint64LE(view, 40),
+      leafDirsLength: readUint64LE(view, 48),
+      tileDataOffset: readUint64LE(view, 56),
+      tileDataLength: readUint64LE(view, 64),
+      addressedTilesCount: readUint64LE(view, 72),
+      tileEntriesCount: readUint64LE(view, 80),
+      tileContentsCount: readUint64LE(view, 88),
+      clustered: view.getUint8(96) === 1,
+      internalCompression: view.getUint8(97),
+      tileCompression: view.getUint8(98),
+      tileType: view.getUint8(99),
+      minZoom: minZoom,
+      maxZoom: maxZoom,
+      minLon: minLon,
+      minLat: minLat,
+      maxLon: maxLon,
+      maxLat: maxLat,
+      centerZoom: rawCenterZoom >= minZoom && rawCenterZoom <= maxZoom
+        ? rawCenterZoom
+        : Math.round((minZoom + maxZoom) / 2),
+      centerLon: (rawCenterLon >= minLon && rawCenterLon <= maxLon)
+        ? rawCenterLon
+        : (minLon + maxLon) / 2,
+      centerLat: (rawCenterLat >= minLat && rawCenterLat <= maxLat)
+        ? rawCenterLat
+        : (minLat + maxLat) / 2
+    };
+  }
+
+  function readVarint(buf, state) {
+    let val = 0;
+    let factor = 1;
+    while (state.pos < buf.length) {
+      const b = buf[state.pos++];
+      val += (b & 0x7f) * factor;
+      if (b < 0x80) return val;
+      factor *= 128;
+    }
+    return val;
+  }
+
+  function deserializePmDirectory(bytes) {
+    const state = { pos: 0 };
+    const n = readVarint(bytes, state);
+    const entries = new Array(n);
+    let lastId = 0;
+
+    for (let i = 0; i < n; i++) {
+      lastId += readVarint(bytes, state);
+      entries[i] = { tileId: lastId, offset: 0, length: 0, runLength: 0 };
+    }
+    for (let i = 0; i < n; i++) {
+      entries[i].runLength = readVarint(bytes, state);
+    }
+    for (let i = 0; i < n; i++) {
+      entries[i].length = readVarint(bytes, state);
+    }
+    for (let i = 0; i < n; i++) {
+      const rawOffset = readVarint(bytes, state);
+      if (i > 0 && rawOffset === 0) {
+        entries[i].offset = entries[i - 1].offset + entries[i - 1].length;
+      } else {
+        entries[i].offset = rawOffset - 1;
+      }
+    }
+    return entries;
+  }
+
+  function findPmDirectoryEntry(entries, tileId) {
+    let lo = 0;
+    let hi = entries.length - 1;
+    let idx = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (entries[mid].tileId <= tileId) {
+        idx = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    if (idx < 0) return null;
+    const candidate = entries[idx];
+    if (candidate.runLength === 0) {
+      return candidate;
+    }
+    if (tileId < candidate.tileId + candidate.runLength) {
+      return candidate;
+    }
+    return null;
+  }
+
+  function rotateHilbert(n, xy, rx, ry) {
+    if (ry === 0) {
+      if (rx === 1) {
+        xy[0] = n - 1 - xy[0];
+        xy[1] = n - 1 - xy[1];
+      }
+      const tmp = xy[0];
+      xy[0] = xy[1];
+      xy[1] = tmp;
+    }
+  }
+
+  function zxyToPmTileId(z, x, y) {
+    if (z <= 0) return 0;
+    const base = (Math.pow(4, z) - 1) / 3;
+    const xy = [x, y];
+    let acc = 0;
+    for (let s = Math.pow(2, z - 1); s >= 1; s = Math.floor(s / 2)) {
+      const rx = (Math.floor(xy[0] / s) % 2) === 1 ? 1 : 0;
+      const ry = (Math.floor(xy[1] / s) % 2) === 1 ? 1 : 0;
+      acc += (s * s) * ((3 * rx) ^ ry);
+      xy[0] = xy[0] % s;
+      xy[1] = xy[1] % s;
+      rotateHilbert(s, xy, rx, ry);
+    }
+    return base + acc;
+  }
+
+  async function decompressPmBytes(uint8, compressionCode) {
+    if (!uint8 || uint8.byteLength === 0 || compressionCode === 1 || compressionCode === 0) {
+      return uint8;
+    }
+    if (compressionCode === 2) {
+      if (typeof DecompressionStream !== 'function') {
+        throw new Error('Este navegador no incluye DecompressionStream("gzip") para descomprimir el directorio PMTiles.');
+      }
+      const ds = new DecompressionStream('gzip');
+      const stream = new Blob([uint8]).stream().pipeThrough(ds);
+      const ab = await new Response(stream).arrayBuffer();
+      return new Uint8Array(ab);
+    }
+    throw new Error('Compresión PMTiles código ' + compressionCode + ' no soportada en el visor liviano.');
+  }
+
+  async function fetchPmByteRange(filename, startOffset, byteLength, totalSize) {
+    if (byteLength <= 0 || (typeof totalSize === 'number' && startOffset >= totalSize)) {
+      return new Uint8Array(0);
+    }
+    const maxEnd = typeof totalSize === 'number' && totalSize > 0
+      ? Math.min(totalSize - 1, startOffset + byteLength - 1)
+      : (startOffset + byteLength - 1);
+    if (maxEnd < startOffset) {
+      return new Uint8Array(0);
+    }
+
+    const res = await fetch('/api/maps/' + encodeURIComponent(filename), {
+      headers: { 'Range': 'bytes=' + startOffset + '-' + maxEnd }
+    });
+    if (res.status === 401) {
+      showPinOverlay('Ingresá el PIN para consultar mapas offline.');
+      throw new Error('Autenticación LAN requerida.');
+    }
+    if (res.status !== 206 && res.status !== 200) {
+      throw new Error('HTTP ' + res.status + ' al leer rango ' + startOffset + '-' + maxEnd);
+    }
+    const buf = await res.arrayBuffer();
+    if (res.status === 200 && (startOffset > 0 || buf.byteLength > (maxEnd - startOffset + 1))) {
+      return new Uint8Array(buf.slice(startOffset, maxEnd + 1));
+    }
+    return new Uint8Array(buf);
+  }
+
+  async function openPmTilesArchive(fileMeta) {
+    const filename = fileMeta.filename;
+    const sizeBytes = fileMeta.size_bytes;
+    const initialLen = Math.min(sizeBytes, PMTILES_INITIAL_RANGE_BYTES);
+    const initialChunk = await fetchPmByteRange(filename, 0, initialLen, sizeBytes);
+    const header = parsePmTilesV3Header(initialChunk);
+
+    let rawRootBytes;
+    const rootEnd = header.rootDirOffset + header.rootDirLength;
+    if (header.rootDirLength > 0 && rootEnd <= initialChunk.byteLength) {
+      rawRootBytes = initialChunk.subarray(header.rootDirOffset, rootEnd);
+    } else if (header.rootDirLength > 0) {
+      rawRootBytes = await fetchPmByteRange(
+        filename,
+        header.rootDirOffset,
+        header.rootDirLength,
+        sizeBytes
+      );
+    } else {
+      rawRootBytes = new Uint8Array(0);
+    }
+
+    const rootDecoded = await decompressPmBytes(rawRootBytes, header.internalCompression);
+    const rootEntries = rootDecoded.byteLength > 0 ? deserializePmDirectory(rootDecoded) : [];
+
+    let metadata = {};
+    if (header.jsonMetadataLength > 0 && header.jsonMetadataLength <= 262144) {
+      try {
+        let rawMetaBytes;
+        const metaEnd = header.jsonMetadataOffset + header.jsonMetadataLength;
+        if (metaEnd <= initialChunk.byteLength) {
+          rawMetaBytes = initialChunk.subarray(header.jsonMetadataOffset, metaEnd);
+        } else {
+          rawMetaBytes = await fetchPmByteRange(
+            filename,
+            header.jsonMetadataOffset,
+            header.jsonMetadataLength,
+            sizeBytes
+          );
+        }
+        const metaDecoded = await decompressPmBytes(rawMetaBytes, header.internalCompression);
+        const jsonText = new TextDecoder('utf-8').decode(metaDecoded);
+        const parsed = JSON.parse(jsonText);
+        if (parsed && typeof parsed === 'object') {
+          metadata = parsed;
+        }
+      } catch (_) {
+        metadata = {};
+      }
+    }
+
+    return {
+      filename: filename,
+      sizeBytes: sizeBytes,
+      header: header,
+      rootEntries: rootEntries,
+      leafCache: new Map(),
+      leafInflight: new Map(),
+      metadata: metadata
+    };
+  }
+
+  async function resolvePmTileLocation(archive, z, x, y) {
+    const tileId = zxyToPmTileId(z, x, y);
+    let dirEntries = archive.rootEntries;
+
+    for (let depth = 0; depth < 4; depth++) {
+      const entry = findPmDirectoryEntry(dirEntries, tileId);
+      if (!entry) return null;
+      if (entry.runLength > 0) {
+        return {
+          tileId: tileId,
+          offset: archive.header.tileDataOffset + entry.offset,
+          length: entry.length
+        };
+      }
+
+      const leafKey = entry.offset + ':' + entry.length;
+      let leafEntries = archive.leafCache.get(leafKey);
+      if (!leafEntries) {
+        let pending = archive.leafInflight.get(leafKey);
+        if (!pending) {
+          pending = (async function () {
+            const rawLeaf = await fetchPmByteRange(
+              archive.filename,
+              archive.header.leafDirsOffset + entry.offset,
+              entry.length,
+              archive.sizeBytes
+            );
+            const decLeaf = await decompressPmBytes(rawLeaf, archive.header.internalCompression);
+            return deserializePmDirectory(decLeaf);
+          })();
+          archive.leafInflight.set(leafKey, pending);
+        }
+        try {
+          leafEntries = await pending;
+          if (archive.leafCache.size > 48) {
+            const oldestKey = archive.leafCache.keys().next().value;
+            archive.leafCache.delete(oldestKey);
+          }
+          archive.leafCache.set(leafKey, leafEntries);
+        } finally {
+          archive.leafInflight.delete(leafKey);
+        }
+      }
+      dirEntries = leafEntries;
+    }
+
+    return null;
+  }
+
+  function decodeBlobToDrawable(blob) {
+    if (typeof createImageBitmap === 'function') {
+      return createImageBitmap(blob);
+    }
+    return new Promise(function (resolve, reject) {
+      const url = URL.createObjectURL(blob);
+      const img = new Image();
+      img.onload = function () {
+        URL.revokeObjectURL(url);
+        resolve(img);
+      };
+      img.onerror = function () {
+        URL.revokeObjectURL(url);
+        reject(new Error('No se pudo decodificar imagen de tesela.'));
+      };
+      img.src = url;
+    });
+  }
+
+  function rememberRasterTile(key, record) {
+    if (rasterTileCache.has(key)) {
+      rasterTileCache.delete(key);
+    } else if (rasterTileCache.size >= MAX_TILE_CACHE_ENTRIES) {
+      const oldestKey = rasterTileCache.keys().next().value;
+      const oldestVal = rasterTileCache.get(oldestKey);
+      if (oldestVal && oldestVal.img && typeof oldestVal.img.close === 'function') {
+        try { oldestVal.img.close(); } catch (_) {}
+      }
+      rasterTileCache.delete(oldestKey);
+    }
+    rasterTileCache.set(key, record);
+  }
+
+  async function requestRasterTile(archive, z, x, y) {
+    const key = archive.filename + ':' + z + '/' + x + '/' + y;
+    if (rasterTileCache.has(key)) return;
+    rememberRasterTile(key, { state: 'loading', img: null });
+
+    try {
+      const loc = await resolvePmTileLocation(archive, z, x, y);
+      if (!loc || loc.length === 0) {
+        rememberRasterTile(key, { state: 'empty', img: null });
+        scheduleMapRedraw();
+        return;
+      }
+      const rawBytes = await fetchPmByteRange(
+        archive.filename,
+        loc.offset,
+        loc.length,
+        archive.sizeBytes
+      );
+      const tileBytes = await decompressPmBytes(rawBytes, archive.header.tileCompression);
+      const blob = new Blob([tileBytes], { type: tileMimeForType(archive.header.tileType) });
+      const drawable = await decodeBlobToDrawable(blob);
+      rememberRasterTile(key, { state: 'loaded', img: drawable });
+    } catch (_) {
+      rememberRasterTile(key, { state: 'error', img: null });
+    }
+    scheduleMapRedraw();
+  }
+
+  async function requestVectorTilePresence(archive, z, x, y) {
+    const key = archive.filename + ':' + z + '/' + x + '/' + y;
+    if (vectorEntryCache.has(key)) return;
+    if (vectorEntryCache.size >= MAX_TILE_CACHE_ENTRIES * 2) {
+      const firstKey = vectorEntryCache.keys().next().value;
+      vectorEntryCache.delete(firstKey);
+    }
+    vectorEntryCache.set(key, { state: 'loading', length: 0 });
+    try {
+      const loc = await resolvePmTileLocation(archive, z, x, y);
+      vectorEntryCache.set(key, {
+        state: loc && loc.length > 0 ? 'present' : 'empty',
+        length: loc ? loc.length : 0
+      });
+    } catch (_) {
+      vectorEntryCache.set(key, { state: 'empty', length: 0 });
+    }
+    scheduleMapRedraw();
+  }
+
+  function findParentRasterFallback(filename, z, x, y) {
+    let curZ = z - 1;
+    let curX = x >> 1;
+    let curY = y >> 1;
+    let scale = 2;
+    while (curZ >= 0 && scale <= 16) {
+      const pKey = filename + ':' + curZ + '/' + curX + '/' + curY;
+      const entry = rasterTileCache.get(pKey);
+      if (entry && entry.state === 'loaded' && entry.img) {
+        const subX = x % scale;
+        const subY = y % scale;
+        const slice = MAP_TILE_SIZE / scale;
+        return {
+          img: entry.img,
+          sx: subX * slice,
+          sy: subY * slice,
+          sw: slice,
+          sh: slice
+        };
+      }
+      curZ--;
+      curX >>= 1;
+      curY >>= 1;
+      scale <<= 1;
+    }
+    return null;
+  }
+
+  function scheduleMapRedraw() {
+    if (mapView.rafPending || currentView !== 'maps') return;
+    mapView.rafPending = true;
+    window.requestAnimationFrame(function () {
+      mapView.rafPending = false;
+      drawMapCanvas();
+    });
+  }
+
+  function updateMapsHud() {
+    const z = mapView.zoom;
+    const latStr = mapView.centerLat.toFixed(4) + '°';
+    const lonStr = mapView.centerLon.toFixed(4) + '°';
+    mapsCoordsHud.textContent = 'Lat ' + latStr + ' · Lon ' + lonStr + ' · z' + z;
+    mapsCurrentZoomEl.textContent = 'z' + z;
+  }
+
+  function drawMapCanvas() {
+    if (!activePmArchive || mapsStageWrap.classList.contains('hidden')) return;
+    const rect = mapsStageWrap.getBoundingClientRect();
+    const cssW = Math.max(1, Math.floor(rect.width));
+    const cssH = Math.max(1, Math.floor(rect.height));
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    if (mapsCanvas.width !== Math.floor(cssW * dpr) || mapsCanvas.height !== Math.floor(cssH * dpr)) {
+      mapsCanvas.width = Math.floor(cssW * dpr);
+      mapsCanvas.height = Math.floor(cssH * dpr);
+    }
+
+    const ctx = mapsCanvas.getContext('2d');
+    if (!ctx) return;
+    ctx.save();
+    ctx.scale(dpr, dpr);
+
+    ctx.fillStyle = '#0b0d10';
+    ctx.fillRect(0, 0, cssW, cssH);
+
+    const z = mapView.zoom;
+    const dim = Math.pow(2, z);
+    const worldPx = dim * MAP_TILE_SIZE;
+    const centerPxX = lonToNormX(mapView.centerLon) * worldPx;
+    const centerPxY = latToNormY(mapView.centerLat) * worldPx;
+
+    const topLeftWorldX = centerPxX - cssW / 2;
+    const topLeftWorldY = centerPxY - cssH / 2;
+
+    const minTileX = Math.floor(topLeftWorldX / MAP_TILE_SIZE);
+    const maxTileX = Math.floor((topLeftWorldX + cssW) / MAP_TILE_SIZE);
+    const minTileY = Math.floor(topLeftWorldY / MAP_TILE_SIZE);
+    const maxTileY = Math.floor((topLeftWorldY + cssH) / MAP_TILE_SIZE);
+
+    const h = activePmArchive.header;
+    const isRaster = isRasterTileType(h.tileType);
+
+    for (let ty = minTileY; ty <= maxTileY; ty++) {
+      if (ty < 0 || ty >= dim) continue;
+      const drawY = Math.floor(ty * MAP_TILE_SIZE - topLeftWorldY);
+
+      for (let rawTx = minTileX; rawTx <= maxTileX; rawTx++) {
+        const tx = ((rawTx % dim) + dim) % dim;
+        const drawX = Math.floor(rawTx * MAP_TILE_SIZE - topLeftWorldX);
+
+        if (isRaster) {
+          const key = activePmArchive.filename + ':' + z + '/' + tx + '/' + ty;
+          const cached = rasterTileCache.get(key);
+          if (cached && cached.state === 'loaded' && cached.img) {
+            ctx.drawImage(cached.img, drawX, drawY, MAP_TILE_SIZE, MAP_TILE_SIZE);
+          } else {
+            const fallback = findParentRasterFallback(activePmArchive.filename, z, tx, ty);
+            if (fallback) {
+              ctx.drawImage(
+                fallback.img,
+                fallback.sx, fallback.sy, fallback.sw, fallback.sh,
+                drawX, drawY, MAP_TILE_SIZE, MAP_TILE_SIZE
+              );
+            } else {
+              ctx.fillStyle = '#12151a';
+              ctx.fillRect(drawX, drawY, MAP_TILE_SIZE, MAP_TILE_SIZE);
+            }
+            if (!cached) {
+              requestRasterTile(activePmArchive, z, tx, ty);
+            }
+          }
+
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(drawX + 0.5, drawY + 0.5, MAP_TILE_SIZE, MAP_TILE_SIZE);
+        } else {
+          // Modo Vector MVT / Grilla de inspección geográfica + estado de cobertura Hilbert
+          const vKey = activePmArchive.filename + ':' + z + '/' + tx + '/' + ty;
+          const vInfo = vectorEntryCache.get(vKey);
+          if (!vInfo) {
+            requestVectorTilePresence(activePmArchive, z, tx, ty);
+          }
+          const hasData = vInfo && vInfo.state === 'present';
+
+          ctx.fillStyle = hasData ? 'rgba(52, 211, 153, 0.07)' : '#111317';
+          ctx.fillRect(drawX, drawY, MAP_TILE_SIZE, MAP_TILE_SIZE);
+          ctx.strokeStyle = hasData ? 'rgba(52, 211, 153, 0.28)' : 'rgba(255, 255, 255, 0.08)';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(drawX + 0.5, drawY + 0.5, MAP_TILE_SIZE, MAP_TILE_SIZE);
+
+          const nwLon = normXToLon(tx / dim).toFixed(2);
+          const nwLat = normYToLat(ty / dim).toFixed(2);
+
+          ctx.fillStyle = hasData ? '#e4e4e7' : '#71717a';
+          ctx.font = '600 12px "SF Mono", ui-monospace, Menlo, Consolas, monospace';
+          ctx.fillText('z' + z + ' / ' + tx + ' / ' + ty, drawX + 14, drawY + 26);
+
+          ctx.fillStyle = '#a1a1aa';
+          ctx.font = '11px "SF Mono", ui-monospace, Menlo, Consolas, monospace';
+          ctx.fillText(nwLat + '°, ' + nwLon + '°', drawX + 14, drawY + 46);
+
+          if (vInfo) {
+            ctx.fillStyle = hasData ? '#34d399' : '#52525b';
+            const sizeLabel = hasData
+              ? ('MVT · ' + Math.max(0.1, (vInfo.length / 1024)).toFixed(1) + ' KiB')
+              : (vInfo.state === 'loading' ? 'consultando...' : 'sin tesela');
+            ctx.fillText(sizeLabel, drawX + 14, drawY + 66);
+          }
+        }
+      }
+    }
+
+    // Dibujar recuadro de límites (bounds) del archivo PMTiles
+    const bMinX = lonToNormX(h.minLon) * worldPx - topLeftWorldX;
+    const bMaxX = lonToNormX(h.maxLon) * worldPx - topLeftWorldX;
+    const bMinY = latToNormY(h.maxLat) * worldPx - topLeftWorldY;
+    const bMaxY = latToNormY(h.minLat) * worldPx - topLeftWorldY;
+    if ((bMaxX - bMinX) > 4 && (bMaxY - bMinY) > 4 && (bMaxX - bMinX) < worldPx * 0.98) {
+      ctx.strokeStyle = 'rgba(228, 228, 231, 0.38)';
+      ctx.setLineDash([5, 4]);
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(bMinX, bMinY, bMaxX - bMinX, bMaxY - bMinY);
+      ctx.setLineDash([]);
+    }
+
+    // Retícula central discreta
+    const cx = Math.floor(cssW / 2);
+    const cy = Math.floor(cssH / 2);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(cx - 7, cy + 0.5);
+    ctx.lineTo(cx + 8, cy + 0.5);
+    ctx.moveTo(cx + 0.5, cy - 7);
+    ctx.lineTo(cx + 0.5, cy + 8);
+    ctx.stroke();
+
+    ctx.restore();
+    updateMapsHud();
+  }
+
+  function resetMapViewToArchiveBounds() {
+    if (!activePmArchive) return;
+    const h = activePmArchive.header;
+    mapView.zoom = clampNum(h.centerZoom, h.minZoom, Math.min(22, h.maxZoom));
+    mapView.centerLon = clampNum(h.centerLon, -180, 180);
+    mapView.centerLat = clampNum(h.centerLat, -MAX_MERCATOR_LAT, MAX_MERCATOR_LAT);
+    scheduleMapRedraw();
+  }
+
+  function changeMapZoom(delta, anchorX, anchorY) {
+    if (!activePmArchive) return;
+    const h = activePmArchive.header;
+    const minZ = h.minZoom;
+    const maxZ = Math.min(22, Math.max(h.minZoom, h.maxZoom));
+    const nextZoom = clampNum(mapView.zoom + delta, minZ, maxZ);
+    if (nextZoom === mapView.zoom) return;
+
+    const rect = mapsStageWrap.getBoundingClientRect();
+    const cssW = Math.max(1, rect.width);
+    const cssH = Math.max(1, rect.height);
+    const focusX = typeof anchorX === 'number' ? anchorX : cssW / 2;
+    const focusY = typeof anchorY === 'number' ? anchorY : cssH / 2;
+
+    const oldWorld = Math.pow(2, mapView.zoom) * MAP_TILE_SIZE;
+    const oldCenterX = lonToNormX(mapView.centerLon) * oldWorld;
+    const oldCenterY = latToNormY(mapView.centerLat) * oldWorld;
+    const targetNormX = (oldCenterX + (focusX - cssW / 2)) / oldWorld;
+    const targetNormY = (oldCenterY + (focusY - cssH / 2)) / oldWorld;
+
+    mapView.zoom = nextZoom;
+    const newWorld = Math.pow(2, nextZoom) * MAP_TILE_SIZE;
+    const newCenterNormX = (targetNormX * newWorld - (focusX - cssW / 2)) / newWorld;
+    const newCenterNormY = (targetNormY * newWorld - (focusY - cssH / 2)) / newWorld;
+
+    mapView.centerLon = normXToLon(newCenterNormX);
+    mapView.centerLat = normYToLat(newCenterNormY);
+    scheduleMapRedraw();
+  }
+
+  function panMapByPixels(dx, dy) {
+    if (!activePmArchive) return;
+    const worldPx = Math.pow(2, mapView.zoom) * MAP_TILE_SIZE;
+    const nx = lonToNormX(mapView.centerLon) - dx / worldPx;
+    const ny = clampNum(latToNormY(mapView.centerLat) - dy / worldPx, 0, 1);
+    mapView.centerLon = normXToLon(nx);
+    mapView.centerLat = normYToLat(ny);
+    scheduleMapRedraw();
+  }
+
+  function formatBytesHuman(bytes) {
+    if (typeof bytes !== 'number' || bytes < 1024) return (bytes || 0) + ' B';
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KiB';
+    if (bytes < 1024 * 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + ' MiB';
+    return (bytes / (1024 * 1024 * 1024)).toFixed(2) + ' GiB';
+  }
+
+  async function selectActiveMapArchive(index) {
+    const fileMeta = mapsFiles[index];
+    if (!fileMeta) return;
+
+    mapsErrorNotice.classList.add('hidden');
+    mapsErrorNotice.textContent = '';
+
+    try {
+      const archive = await openPmTilesArchive(fileMeta);
+      activePmArchive = archive;
+      const h = archive.header;
+
+      mapsTypeBadge.textContent = tileTypeLabel(h.tileType);
+      mapsTypeBadge.classList.remove('hidden');
+      mapsZoomBadge.textContent = 'z' + h.minZoom + '–z' + h.maxZoom;
+      mapsZoomBadge.classList.remove('hidden');
+      mapsBoundsBadge.textContent =
+        '[' + h.minLat.toFixed(2) + '°, ' + h.minLon.toFixed(2) + '° → ' +
+        h.maxLat.toFixed(2) + '°, ' + h.maxLon.toFixed(2) + '°]';
+      mapsBoundsBadge.classList.remove('hidden');
+      mapsZoomControls.classList.remove('hidden');
+
+      mapsVectorNotice.classList.toggle('hidden', isRasterTileType(h.tileType));
+
+      const rawTitle = archive.metadata.name || archive.metadata.description || '';
+      const rawAttr = archive.metadata.attribution || '';
+      const cleanParts = [stripHtmlTagsToPlain(rawTitle), stripHtmlTagsToPlain(rawAttr)]
+        .filter(Boolean);
+      mapsAttributionHud.textContent = cleanParts.join(' · ');
+
+      resetMapViewToArchiveBounds();
+    } catch (err) {
+      activePmArchive = null;
+      mapsTypeBadge.classList.add('hidden');
+      mapsZoomBadge.classList.add('hidden');
+      mapsBoundsBadge.classList.add('hidden');
+      mapsZoomControls.classList.add('hidden');
+      mapsVectorNotice.classList.add('hidden');
+      mapsErrorNotice.textContent = 'No se pudo leer `' + fileMeta.filename + '`: ' + err.message;
+      mapsErrorNotice.classList.remove('hidden');
+    }
+  }
+
+  async function loadMapsCatalog(forceOpenActive) {
+    try {
+      const res = await fetch('/api/maps');
+      if (res.status === 401) {
+        if (currentView === 'maps') {
+          showPinOverlay('Ingresá el PIN para explorar mapas offline.');
+        }
+        return;
+      }
+      if (!res.ok) return;
+      const data = await res.json();
+      mapsFiles = Array.isArray(data.maps) ? data.maps : [];
+
+      if (mapsFiles.length === 0) {
+        activePmArchive = null;
+        mapsFileSelect.classList.add('hidden');
+        mapsTypeBadge.classList.add('hidden');
+        mapsZoomBadge.classList.add('hidden');
+        mapsBoundsBadge.classList.add('hidden');
+        mapsZoomControls.classList.add('hidden');
+        mapsStageWrap.classList.add('hidden');
+        mapsEmptyState.classList.remove('hidden');
+        return;
+      }
+
+      const prevSelected = mapsFileSelect.value;
+      mapsFileSelect.innerHTML = '';
+      mapsFiles.forEach(function (m, idx) {
+        const opt = document.createElement('option');
+        opt.value = String(idx);
+        opt.textContent = m.filename + ' (' + formatBytesHuman(m.size_bytes) + ')';
+        mapsFileSelect.appendChild(opt);
+      });
+
+      let targetIdx = 0;
+      if (prevSelected !== '' && mapsFiles[Number(prevSelected)]) {
+        targetIdx = Number(prevSelected);
+      }
+      mapsFileSelect.value = String(targetIdx);
+      mapsFileSelect.classList.remove('hidden');
+      mapsEmptyState.classList.add('hidden');
+      mapsStageWrap.classList.remove('hidden');
+
+      if (forceOpenActive || currentView === 'maps') {
+        await selectActiveMapArchive(targetIdx);
+      }
+    } catch (_) {
+      // Mantener estado actual si falla lectura local
+    }
+  }
+
+  function ensureMapsInitialized() {
+    if (!mapsInitialized) {
+      mapsInitialized = true;
+      loadMapsCatalog(true);
+    } else if (mapsFiles.length > 0 && !activePmArchive) {
+      selectActiveMapArchive(Number(mapsFileSelect.value) || 0);
+    } else {
+      scheduleMapRedraw();
+    }
   }
 
   // Event listeners
@@ -1700,10 +2545,91 @@
     startNewConversation();
   });
 
-  [segChatBtn, segSearchBtn, segKiwixBtn].forEach(function (btn) {
+  [segChatBtn, segSearchBtn, segMapsBtn, segKiwixBtn].forEach(function (btn) {
     btn.addEventListener('click', function () {
       switchView(btn.getAttribute('data-view'), true);
     });
+  });
+
+  mapsFileSelect.addEventListener('change', function () {
+    selectActiveMapArchive(Number(mapsFileSelect.value) || 0);
+  });
+
+  mapsReloadBtn.addEventListener('click', function () {
+    rasterTileCache.clear();
+    vectorEntryCache.clear();
+    loadMapsCatalog(true);
+  });
+
+  mapsZoomInBtn.addEventListener('click', function () {
+    changeMapZoom(1);
+  });
+
+  mapsZoomOutBtn.addEventListener('click', function () {
+    changeMapZoom(-1);
+  });
+
+  mapsResetViewBtn.addEventListener('click', resetMapViewToArchiveBounds);
+
+  mapsCanvas.addEventListener('mousedown', function (ev) {
+    if (ev.button !== 0) return;
+    mapView.dragging = true;
+    mapView.lastClientX = ev.clientX;
+    mapView.lastClientY = ev.clientY;
+    mapsCanvas.classList.add('dragging');
+  });
+
+  window.addEventListener('mousemove', function (ev) {
+    if (!mapView.dragging) return;
+    const dx = ev.clientX - mapView.lastClientX;
+    const dy = ev.clientY - mapView.lastClientY;
+    mapView.lastClientX = ev.clientX;
+    mapView.lastClientY = ev.clientY;
+    panMapByPixels(dx, dy);
+  });
+
+  window.addEventListener('mouseup', function () {
+    if (mapView.dragging) {
+      mapView.dragging = false;
+      mapsCanvas.classList.remove('dragging');
+    }
+  });
+
+  mapsCanvas.addEventListener('wheel', function (ev) {
+    if (!activePmArchive) return;
+    ev.preventDefault();
+    const rect = mapsCanvas.getBoundingClientRect();
+    const anchorX = ev.clientX - rect.left;
+    const anchorY = ev.clientY - rect.top;
+    changeMapZoom(ev.deltaY < 0 ? 1 : -1, anchorX, anchorY);
+  }, { passive: false });
+
+  mapsCanvas.addEventListener('touchstart', function (ev) {
+    if (ev.touches.length === 1) {
+      mapView.dragging = true;
+      mapView.lastClientX = ev.touches[0].clientX;
+      mapView.lastClientY = ev.touches[0].clientY;
+    }
+  }, { passive: true });
+
+  mapsCanvas.addEventListener('touchmove', function (ev) {
+    if (!mapView.dragging || ev.touches.length !== 1) return;
+    ev.preventDefault();
+    const dx = ev.touches[0].clientX - mapView.lastClientX;
+    const dy = ev.touches[0].clientY - mapView.lastClientY;
+    mapView.lastClientX = ev.touches[0].clientX;
+    mapView.lastClientY = ev.touches[0].clientY;
+    panMapByPixels(dx, dy);
+  }, { passive: false });
+
+  mapsCanvas.addEventListener('touchend', function () {
+    mapView.dragging = false;
+  });
+
+  window.addEventListener('resize', function () {
+    if (currentView === 'maps') {
+      scheduleMapRedraw();
+    }
   });
 
   modelPickerBtn.addEventListener('click', function (ev) {

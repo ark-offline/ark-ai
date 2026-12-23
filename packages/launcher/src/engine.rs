@@ -421,6 +421,7 @@ mod tests {
                 .join("kiwix")
                 .join(expected_kiwix_bin),
             zim_dir: fake_base.join("biblioteca").join("zim"),
+            maps_dir: fake_base.join("maps"),
         };
         let plan = ExecutionPlan {
             backend: ComputeBackend::Cuda,

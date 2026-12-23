@@ -122,3 +122,18 @@ sha256 = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
 # [[android_apks]]
 # path = "../staging/apps/android/PrivateLM.apk"
 # sha256 = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+#
+# ------------------------------------------------------------------------------
+# Mapas Offline en Archivo Único `.pmtiles` (`maps/` — Opcional `v1.5.0+`)
+# ------------------------------------------------------------------------------
+# Podés incluir mapas regionales o globales en formato PMTiles v3 (raster o MVT)
+# copiando un directorio entero con `maps_dir` o listando archivos verificados
+# individualmente mediante `[[maps]]`. `launcher` los autodescubre en `<out>/maps/`
+# y los sirve en solo lectura mediante HTTP `Range` (`206 Partial Content`):
+#
+# maps_dir = "../staging/maps"
+#
+# [[maps]]
+# path = "../staging/maps/conosur-overview.pmtiles"
+# filename = "conosur-overview.pmtiles"
+# sha256 = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"

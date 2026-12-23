@@ -28,6 +28,7 @@ use crate::benchmark::{BenchmarkResponse, run_local_benchmark};
 use crate::engine::{EngineStatus, EngineSupervisor, LLAMA_SERVER_PORT};
 use crate::kiwix::{KIWIX_SERVER_PORT, KiwixStatus, KiwixSupervisor};
 use crate::lan::{LanRuntimeConfig, constant_time_eq};
+use crate::maps::{MapsListResponse, discover_pmtiles, list_maps_response, serve_pmtiles_file};
 use crate::paths::{
     RuntimePaths, is_safe_engine_identifier, normalize_engine_name, resolve_engine_binary,
 };
@@ -280,6 +281,8 @@ pub struct StatusResponse {
     pub kiwix_status: KiwixStatus,
     #[serde(default)]
     pub session_docs_count: usize,
+    #[serde(default)]
+    pub maps_count: usize,
 }
 
 /// Respuesta de `GET /api/lan-info`.
@@ -574,6 +577,11 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/api/session/docs/{filename}", get(get_session_doc_file))
         .route("/api/benchmark", post(post_benchmark))
+        .route("/api/maps", get(get_maps_list))
+        .route(
+            "/api/maps/{*filename}",
+            get(get_map_file).head(head_map_file),
+        )
         .route("/api/docs/{*path}", get(get_biblioteca_doc))
         .route("/api/kiwix", get(proxy_kiwix))
         .route("/api/kiwix/", get(proxy_kiwix))
@@ -809,6 +817,8 @@ async fn get_status(State(state): State<Arc<AppState>>) -> Json<StatusResponse> 
         guard.document_count()
     };
 
+    let maps_count = discover_pmtiles(&state.runtime_paths.maps_dir).len();
+
     Json(StatusResponse {
         hardware: state.hardware.clone(),
         plan,
@@ -819,6 +829,7 @@ async fn get_status(State(state): State<Arc<AppState>>) -> Json<StatusResponse> 
         hybrid_search_available,
         kiwix_status,
         session_docs_count,
+        maps_count,
     })
 }
 
@@ -1329,6 +1340,29 @@ async fn post_benchmark(State(state): State<Arc<AppState>>) -> Response {
         )
             .into_response(),
     }
+}
+
+/// `GET /api/maps`: lista los archivos `.pmtiles` disponibles en `<base_dir>/maps/`.
+async fn get_maps_list(State(state): State<Arc<AppState>>) -> Json<MapsListResponse> {
+    Json(list_maps_response(&state.runtime_paths.maps_dir))
+}
+
+/// `GET /api/maps/{*filename}`: sirve el archivo `.pmtiles` con soporte completo de `Range: bytes=...`.
+async fn get_map_file(
+    State(state): State<Arc<AppState>>,
+    AxumPath(filename): AxumPath<String>,
+    headers: HeaderMap,
+) -> Response {
+    serve_pmtiles_file(&state.runtime_paths.maps_dir, &filename, &headers, false).await
+}
+
+/// `HEAD /api/maps/{*filename}`: devuelve metadatos y `Accept-Ranges: bytes` sin transferir el cuerpo.
+async fn head_map_file(
+    State(state): State<Arc<AppState>>,
+    AxumPath(filename): AxumPath<String>,
+    headers: HeaderMap,
+) -> Response {
+    serve_pmtiles_file(&state.runtime_paths.maps_dir, &filename, &headers, true).await
 }
 
 /// Resuelve y valida de forma estricta una ruta relativa solicitada en `GET /api/docs/{*path}`
@@ -2006,6 +2040,7 @@ mod tests {
             biblioteca_dir: root.join("biblioteca"),
             kiwix_binary: root.join("plugins").join("kiwix").join("kiwix-serve"),
             zim_dir: root.join("biblioteca").join("zim"),
+            maps_dir: root.join("maps"),
         }
     }
 
@@ -3796,5 +3831,300 @@ recommended_vram_mb = 512
         assert!(report.rag_hybrid_avg_ms >= 0.0 && report.rag_hybrid_avg_ms.is_finite());
 
         server_handle.abort();
+    }
+
+    fn build_synthetic_pmtiles_v3() -> Vec<u8> {
+        // Archivo PMTiles v3 válido de 256 bytes: encabezado v3 de 127 bytes + directorio/datos sintéticos
+        let mut buf = vec![0u8; 256];
+        buf[0..7].copy_from_slice(b"PMTiles");
+        buf[7] = 3; // spec version 3
+        buf[8..16].copy_from_slice(&127u64.to_le_bytes()); // root_dir_offset
+        buf[16..24].copy_from_slice(&5u64.to_le_bytes()); // root_dir_bytes
+        buf[24..32].copy_from_slice(&132u64.to_le_bytes()); // json_metadata_offset
+        buf[32..40].copy_from_slice(&24u64.to_le_bytes()); // json_metadata_bytes
+        buf[56..64].copy_from_slice(&156u64.to_le_bytes()); // tile_data_offset
+        buf[64..72].copy_from_slice(&100u64.to_le_bytes()); // tile_data_bytes
+        buf[96] = 1; // clustered
+        buf[97] = 1; // internal_compression = None
+        buf[98] = 1; // tile_compression = None
+        buf[99] = 2; // tile_type = PNG
+        buf[100] = 0; // min_zoom = 0
+        buf[101] = 8; // max_zoom = 8
+        buf[102..106].copy_from_slice(&(-750_000_000i32).to_le_bytes());
+        buf[106..110].copy_from_slice(&(-550_000_000i32).to_le_bytes());
+        buf[110..114].copy_from_slice(&(-530_000_000i32).to_le_bytes());
+        buf[114..118].copy_from_slice(&(-210_000_000i32).to_le_bytes());
+        buf[118] = 4; // center_zoom
+        buf[119..123].copy_from_slice(&(-640_000_000i32).to_le_bytes());
+        buf[123..127].copy_from_slice(&(-340_000_000i32).to_le_bytes());
+
+        // Directorio raíz sin compresión (1 entrada: tile_id=0, run_length=1, length=100, offset=1 -> 0)
+        buf[127..132].copy_from_slice(&[1, 0, 1, 100, 1]);
+        buf[132..156].copy_from_slice(b"{\"name\":\"ConoSur Local\"}");
+        for (i, slot) in buf[156..256].iter_mut().enumerate() {
+            *slot = (i as u8).wrapping_mul(7).wrapping_add(3);
+        }
+        buf
+    }
+
+    #[tokio::test]
+    async fn api_maps_serves_pmtiles_via_http_range_206_416_blocks_traversal_and_enforces_lan_pin()
+    {
+        let tmp = TempTestDir::new("pmtiles_range_server");
+        let maps_dir = tmp.path.join("maps");
+        fs::create_dir_all(&maps_dir).unwrap();
+        fs::write(tmp.path.join("secret.pmtiles"), b"OUTSIDE_MAPS_SECRET").unwrap();
+
+        let lan_cfg = LanRuntimeConfig {
+            lan_enabled: true,
+            lan_url: Some("http://192.168.1.40:8080".to_string()),
+            qr_svg: generate_qr_svg("http://192.168.1.40:8080").ok(),
+            pin: Some("246810".to_string()),
+            session_token: Some("tok_maps_lan_test_0123456789".to_string()),
+        };
+
+        let (hw, plan) = dummy_hw_and_plan();
+        let paths = dummy_paths(&tmp.path);
+        let supervisor = Arc::new(AsyncMutex::new(EngineSupervisor::spawn_or_degrade(
+            &paths, &plan,
+        )));
+        let kiwix_sup = dummy_kiwix(&paths);
+        let state = Arc::new(
+            AppState::new(
+                hw,
+                paths,
+                supervisor,
+                kiwix_sup,
+                None,
+                RagStatus::MissingDb {
+                    expected_db: "none".to_string(),
+                },
+                lan_cfg,
+            )
+            .unwrap(),
+        );
+
+        let (host_addr, host_handle) = spawn_test_app(Arc::clone(&state)).await;
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let host_base = format!("http://{host_addr}");
+
+        // 1) Carpeta maps/ vacía -> available = false, enabled = true
+        let empty_list: MapsListResponse = client
+            .get(format!("{host_base}/api/maps"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(empty_list.enabled);
+        assert!(!empty_list.available);
+        assert!(empty_list.maps.is_empty());
+
+        // 2) Poblar con archivo PMTiles v3 válido + archivo no-.pmtiles que debe ignorarse
+        let pmtiles_bytes = build_synthetic_pmtiles_v3();
+        let total_len = pmtiles_bytes.len();
+        fs::write(maps_dir.join("conosur.pmtiles"), &pmtiles_bytes).unwrap();
+        fs::write(maps_dir.join("notas.txt"), b"ignorar").unwrap();
+
+        let populated_list: MapsListResponse = client
+            .get(format!("{host_base}/api/maps"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(populated_list.enabled);
+        assert!(populated_list.available);
+        assert_eq!(populated_list.maps.len(), 1);
+        assert_eq!(populated_list.maps[0].filename, "conosur.pmtiles");
+        assert_eq!(populated_list.maps[0].size_bytes, total_len as u64);
+
+        // 3) HEAD /api/maps/conosur.pmtiles devuelve 200 + Accept-Ranges: bytes + cuerpo vacío
+        let head_res = client
+            .head(format!("{host_base}/api/maps/conosur.pmtiles"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(head_res.status(), reqwest::StatusCode::OK);
+        assert_eq!(
+            head_res
+                .headers()
+                .get(reqwest::header::ACCEPT_RANGES)
+                .and_then(|v| v.to_str().ok()),
+            Some("bytes")
+        );
+        assert_eq!(
+            head_res
+                .headers()
+                .get(reqwest::header::CONTENT_LENGTH)
+                .and_then(|v| v.to_str().ok()),
+            Some("256")
+        );
+        assert!(head_res.bytes().await.unwrap().is_empty());
+
+        // 4) GET con Range: bytes=0-126 -> 206 Partial Content + Content-Range exacto + header PMTiles v3
+        let range_hdr_res = client
+            .get(format!("{host_base}/api/maps/conosur.pmtiles"))
+            .header(reqwest::header::RANGE, "bytes=0-126")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(range_hdr_res.status(), reqwest::StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            range_hdr_res
+                .headers()
+                .get(reqwest::header::ACCEPT_RANGES)
+                .and_then(|v| v.to_str().ok()),
+            Some("bytes")
+        );
+        assert_eq!(
+            range_hdr_res
+                .headers()
+                .get(reqwest::header::CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok()),
+            Some("bytes 0-126/256")
+        );
+        assert_eq!(
+            range_hdr_res
+                .headers()
+                .get(reqwest::header::CONTENT_LENGTH)
+                .and_then(|v| v.to_str().ok()),
+            Some("127")
+        );
+        let hdr_slice = range_hdr_res.bytes().await.unwrap();
+        assert_eq!(&hdr_slice[..], &pmtiles_bytes[0..=126]);
+        assert_eq!(&hdr_slice[0..8], b"PMTiles\x03");
+
+        // 5) GET con rango intermedio (bytes=132-155) y rango sufijo (bytes=-20) -> 206 Partial Content
+        let meta_res = client
+            .get(format!("{host_base}/api/maps/conosur.pmtiles"))
+            .header(reqwest::header::RANGE, "bytes=132-155")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(meta_res.status(), reqwest::StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            &meta_res.bytes().await.unwrap()[..],
+            b"{\"name\":\"ConoSur Local\"}"
+        );
+
+        let suffix_res = client
+            .get(format!("{host_base}/api/maps/conosur.pmtiles"))
+            .header(reqwest::header::RANGE, "bytes=-20")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(suffix_res.status(), reqwest::StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            suffix_res
+                .headers()
+                .get(reqwest::header::CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok()),
+            Some("bytes 236-255/256")
+        );
+        assert_eq!(
+            &suffix_res.bytes().await.unwrap()[..],
+            &pmtiles_bytes[236..256]
+        );
+
+        // 6) Rango fuera de límites y multi-rango -> 416 Range Not Satisfiable + Content-Range: bytes */256
+        for bad_range in ["bytes=500-600", "bytes=0-10,20-30", "bytes=80-20"] {
+            let unsat = client
+                .get(format!("{host_base}/api/maps/conosur.pmtiles"))
+                .header(reqwest::header::RANGE, bad_range)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(
+                unsat.status(),
+                reqwest::StatusCode::RANGE_NOT_SATISFIABLE,
+                "falló para {bad_range}"
+            );
+            assert_eq!(
+                unsat
+                    .headers()
+                    .get(reqwest::header::CONTENT_RANGE)
+                    .and_then(|v| v.to_str().ok()),
+                Some("bytes */256")
+            );
+        }
+
+        // 7) Bloqueo estricto de path traversal y extensiones no permitidas
+        for blocked_path in [
+            "..%2Fsecret.pmtiles",
+            "..%5Csecret.pmtiles",
+            "sub/conosur.pmtiles",
+            "notas.txt",
+        ] {
+            let trav_res = client
+                .get(format!("{host_base}/api/maps/{blocked_path}"))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(
+                trav_res.status(),
+                reqwest::StatusCode::BAD_REQUEST,
+                "debió bloquear {blocked_path}"
+            );
+        }
+
+        // 8) Protección PIN en modo --lan para clientes remotos no autenticados
+        let remote_peer = SocketAddr::from(([192, 168, 1, 77], 53000));
+        let remote_app =
+            build_router(Arc::clone(&state)).layer(Extension(ConnectInfo(remote_peer)));
+        let remote_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let remote_addr = remote_listener.local_addr().unwrap();
+        let remote_handle = tokio::spawn(async move {
+            let _ = axum::serve(remote_listener, remote_app).await;
+        });
+        let remote_base = format!("http://{remote_addr}");
+
+        let unauth_maps = client
+            .get(format!("{remote_base}/api/maps"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unauth_maps.status(), reqwest::StatusCode::UNAUTHORIZED);
+
+        let unauth_tile = client
+            .get(format!("{remote_base}/api/maps/conosur.pmtiles"))
+            .header(reqwest::header::RANGE, "bytes=0-126")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unauth_tile.status(), reqwest::StatusCode::UNAUTHORIZED);
+
+        let pin_ok = client
+            .post(format!("{remote_base}/api/auth/pin"))
+            .json(&json!({ "pin": "246810" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(pin_ok.status(), reqwest::StatusCode::OK);
+        let cookie_pair = pin_ok
+            .headers()
+            .get(reqwest::header::SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_string();
+
+        let authed_tile = client
+            .get(format!("{remote_base}/api/maps/conosur.pmtiles"))
+            .header(reqwest::header::COOKIE, &cookie_pair)
+            .header(reqwest::header::RANGE, "bytes=0-7")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(authed_tile.status(), reqwest::StatusCode::PARTIAL_CONTENT);
+        assert_eq!(&authed_tile.bytes().await.unwrap()[..], b"PMTiles\x03");
+
+        host_handle.abort();
+        remote_handle.abort();
     }
 }

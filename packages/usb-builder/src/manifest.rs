@@ -25,10 +25,15 @@ pub struct PackManifest {
     /// Binario opcional de Tor Portable (opt-in aislado -> `plugins/tor/`).
     pub tor_bin: Option<PathBuf>,
     pub tor_sha256: Option<String>,
+    /// Directorio opcional con archivos de mapas offline `.pmtiles` (`<dest_dir>/maps/`).
+    pub maps_dir: Option<PathBuf>,
     #[serde(default)]
     pub engines: Vec<EngineAsset>,
     #[serde(default)]
     pub models: Vec<ModelAsset>,
+    /// Lista opcional de mapas `.pmtiles` individuales verificados por SHA-256 (`<dest_dir>/maps/`).
+    #[serde(default)]
+    pub maps: Vec<MapAsset>,
     /// Lista opcional de paquetes `.apk` Android offline (ej. `PrivateLM.apk` -> `apps/android/`).
     #[serde(default)]
     pub android_apks: Vec<AndroidApkAsset>,
@@ -52,6 +57,14 @@ pub struct ModelAsset {
     pub filename: String,
     pub source: PathBuf,
     pub sha256: Option<String>,
+}
+
+/// Archivo de mapa offline `.pmtiles` opcional para copiar en `<dest_dir>/maps/`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MapAsset {
+    pub path: PathBuf,
+    pub sha256: Option<String>,
+    pub filename: Option<String>,
 }
 
 /// Aplicación Android `.apk` opcional para sideloading 100 % offline en `<dest_dir>/apps/android/`.
@@ -94,6 +107,9 @@ impl PackManifest {
         if let Some(ref tbin) = parsed.tor_bin {
             parsed.tor_bin = Some(resolve_against(base_dir, tbin));
         }
+        if let Some(ref mdir) = parsed.maps_dir {
+            parsed.maps_dir = Some(resolve_against(base_dir, mdir));
+        }
 
         for engine in &mut parsed.engines {
             validate_single_segment(&engine.backend, "engines[].backend")?;
@@ -109,6 +125,13 @@ impl PackManifest {
         for model in &mut parsed.models {
             validate_single_segment(&model.filename, "models[].filename")?;
             model.source = resolve_against(base_dir, &model.source);
+        }
+
+        for map_item in &mut parsed.maps {
+            if let Some(ref custom_name) = map_item.filename {
+                validate_single_segment(custom_name, "maps[].filename")?;
+            }
+            map_item.path = resolve_against(base_dir, &map_item.path);
         }
 
         for apk in &mut parsed.android_apks {

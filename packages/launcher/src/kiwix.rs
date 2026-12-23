@@ -206,6 +206,7 @@ mod tests {
             biblioteca_dir: temp_root.join("biblioteca"),
             kiwix_binary: temp_root.join("plugins/kiwix/kiwix-serve"),
             zim_dir: zim_dir.clone(),
+            maps_dir: temp_root.join("maps"),
         };
 
         // Caso 1: ni binario ni .zim

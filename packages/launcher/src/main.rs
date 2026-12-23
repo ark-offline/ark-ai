@@ -5,6 +5,7 @@ mod cli;
 mod engine;
 mod kiwix;
 mod lan;
+mod maps;
 mod paths;
 mod server;
 mod session_rag;

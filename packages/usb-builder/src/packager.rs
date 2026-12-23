@@ -166,6 +166,31 @@ pub fn run_pack(manifest_path: &Path, out_dir: &Path) -> Result<PackReport> {
         }
     }
 
+    if let Some(ref maps_src_dir) = manifest.maps_dir
+        && !maps_src_dir.is_dir()
+    {
+        bail!(
+            "El directorio opcional maps_dir `{}` no existe o no es un directorio",
+            maps_src_dir.display()
+        );
+    }
+
+    for map_asset in &manifest.maps {
+        if !map_asset.path.is_file() {
+            bail!(
+                "El archivo de mapa `{}` no existe o no es un archivo regular",
+                map_asset.path.display()
+            );
+        }
+        let map_name = resolve_map_target_name(map_asset)?;
+        if !map_name.to_ascii_lowercase().ends_with(".pmtiles") {
+            bail!("El archivo de mapa `{map_name}` debe tener extensión `.pmtiles`");
+        }
+        if let Some(ref expected) = map_asset.sha256 {
+            verify_expected_sha256(&map_asset.path, expected, &format!("map `{map_name}`"))?;
+        }
+    }
+
     for apk in &manifest.android_apks {
         if !apk.path.is_file() {
             bail!(
@@ -390,6 +415,34 @@ pub fn run_pack(manifest_path: &Path, out_dir: &Path) -> Result<PackReport> {
         }
     }
 
+    // 5d. Mapas offline en archivo único `.pmtiles` (`maps/`)
+    if manifest.maps_dir.is_some() || !manifest.maps.is_empty() {
+        let maps_dest_dir = out_dir.join("maps");
+        fs::create_dir_all(&maps_dest_dir)
+            .with_context(|| format!("No se pudo crear `{}`", maps_dest_dir.display()))?;
+
+        if let Some(ref maps_src_dir) = manifest.maps_dir {
+            let mut copied_maps = Vec::new();
+            copy_directory_recursive(maps_src_dir, &maps_dest_dir, &mut copied_maps)?;
+            for item in copied_maps {
+                push_unique_tracked(&mut tracked_files, item);
+            }
+        }
+
+        for map_asset in &manifest.maps {
+            let map_name = resolve_map_target_name(map_asset)?;
+            let map_dest = maps_dest_dir.join(&map_name);
+            fs::copy(&map_asset.path, &map_dest).with_context(|| {
+                format!(
+                    "Error al copiar mapa `.pmtiles` `{}` hacia `{}`",
+                    map_asset.path.display(),
+                    map_dest.display()
+                )
+            })?;
+            push_unique_tracked(&mut tracked_files, map_dest);
+        }
+    }
+
     // 6. Copiar recursivamente biblioteca/
     copy_directory_recursive(
         &manifest.biblioteca_dir,
@@ -518,6 +571,18 @@ fn resolve_apk_target_name(apk: &crate::manifest::AndroidApkAsset) -> Result<Str
         .and_then(|n| n.to_str())
         .map(str::to_string)
         .context("Nombre de archivo inválido para `android_apks[].path`")
+}
+
+fn resolve_map_target_name(map_asset: &crate::manifest::MapAsset) -> Result<String> {
+    if let Some(ref custom) = map_asset.filename {
+        return Ok(custom.clone());
+    }
+    map_asset
+        .path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(str::to_string)
+        .context("Nombre de archivo inválido para `maps[].path`")
 }
 
 fn push_unique_tracked(tracked: &mut Vec<PathBuf>, candidate: PathBuf) {

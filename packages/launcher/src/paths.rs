@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use tier_selector::{ComputeBackend, DEFAULT_ENGINE, ExecutionPlan};
 
-/// Rutas esperadas en el medio portable para inferencia local, catálogo de modelos, biblioteca RAG y Kiwix.
+/// Rutas esperadas en el medio portable para inferencia local, catálogo de modelos, biblioteca RAG, Kiwix y mapas `.pmtiles`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimePaths {
     pub base_dir: PathBuf,
@@ -16,6 +16,7 @@ pub struct RuntimePaths {
     pub biblioteca_dir: PathBuf,
     pub kiwix_binary: PathBuf,
     pub zim_dir: PathBuf,
+    pub maps_dir: PathBuf,
 }
 
 /// Nombre canónico del subdirectorio de motor dentro de `<base_dir>/engines/`.
@@ -197,6 +198,7 @@ pub fn resolve_runtime_paths_for_os(
     let biblioteca_dir = base_dir.join("biblioteca");
     let kiwix_binary = kiwix_binary_for_os(base_dir, is_windows);
     let zim_dir = biblioteca_dir.join("zim");
+    let maps_dir = base_dir.join("maps");
 
     RuntimePaths {
         base_dir: base_dir.to_path_buf(),
@@ -207,6 +209,7 @@ pub fn resolve_runtime_paths_for_os(
         biblioteca_dir,
         kiwix_binary,
         zim_dir,
+        maps_dir,
     }
 }
 
@@ -276,6 +279,7 @@ mod tests {
                 .join("kiwix-serve.exe")
         );
         assert_eq!(paths.zim_dir, expected_base.join("biblioteca").join("zim"));
+        assert_eq!(paths.maps_dir, expected_base.join("maps"));
     }
 
     #[test]
@@ -310,6 +314,7 @@ mod tests {
             mount_root.join("plugins").join("kiwix").join("kiwix-serve")
         );
         assert_eq!(paths.zim_dir, mount_root.join("biblioteca").join("zim"));
+        assert_eq!(paths.maps_dir, mount_root.join("maps"));
     }
 
     #[test]
@@ -349,6 +354,7 @@ mod tests {
             base_dir.join("plugins").join("kiwix").join("kiwix-serve")
         );
         assert_eq!(unix_paths.zim_dir, base_dir.join("biblioteca").join("zim"));
+        assert_eq!(unix_paths.maps_dir, base_dir.join("maps"));
     }
 
     #[test]

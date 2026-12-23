@@ -460,4 +460,59 @@ sha256 = "{apk_sha}"
         let err = run_verify(&usb_out).expect_err("verify debe fallar si se altera el APK");
         assert!(format!("{err:#}").contains("apps/android/PrivateLM.apk"));
     }
+
+    #[test]
+    fn pack_and_verify_includes_optional_maps_pmtiles_in_checksums() {
+        let tmp = TempUsbTestDir::new("v150_maps_pmtiles");
+        let staging = tmp.path.join("staging");
+        let bib = staging.join("biblioteca");
+        let maps_src_dir = staging.join("maps_src");
+        fs::create_dir_all(&bib).unwrap();
+        fs::create_dir_all(&maps_src_dir).unwrap();
+
+        fs::write(staging.join("launcher.exe"), b"LAUNCHER_V150").unwrap();
+        fs::write(bib.join("cartografia.md"), "Lectura de coordenadas UTM.").unwrap();
+
+        let dir_map = maps_src_dir.join("patagonia.pmtiles");
+        fs::write(&dir_map, b"PMTiles\x03_PATAGONIA_ARCHIVE_PAYLOAD").unwrap();
+
+        let extra_map = staging.join("cuyo.pmtiles");
+        fs::write(&extra_map, b"PMTiles\x03_CUYO_ARCHIVE_PAYLOAD").unwrap();
+        let extra_map_sha = compute_file_sha256(&extra_map).unwrap();
+
+        let manifest_path = staging.join("manifest.toml");
+        let manifest_toml = format!(
+            r#"
+launcher_bin = "launcher.exe"
+biblioteca_dir = "biblioteca"
+maps_dir = "maps_src"
+
+[[maps]]
+path = "cuyo.pmtiles"
+sha256 = "{extra_map_sha}"
+"#
+        );
+        fs::write(&manifest_path, manifest_toml).unwrap();
+
+        let usb_out = tmp.path.join("usb_maps");
+        let report = run_pack(&manifest_path, &usb_out).unwrap();
+
+        assert!(usb_out.join("maps").join("patagonia.pmtiles").is_file());
+        assert!(usb_out.join("maps").join("cuyo.pmtiles").is_file());
+
+        let checksums = fs::read_to_string(usb_out.join(CHECKSUMS_FILENAME)).unwrap();
+        assert!(checksums.contains("  maps/patagonia.pmtiles\n"));
+        assert!(checksums.contains("  maps/cuyo.pmtiles\n"));
+
+        let verify = run_verify(&usb_out).unwrap();
+        assert_eq!(verify.verified_files, report.checksummed_files);
+
+        // Alterar 1 byte en maps/cuyo.pmtiles -> verify debe detectar corrupción SHA-256
+        let packed_map = usb_out.join("maps").join("cuyo.pmtiles");
+        let mut map_bytes = fs::read(&packed_map).unwrap();
+        map_bytes[8] ^= 0xFF;
+        fs::write(&packed_map, map_bytes).unwrap();
+        let err = run_verify(&usb_out).expect_err("verify debe fallar si se altera el .pmtiles");
+        assert!(format!("{err:#}").contains("maps/cuyo.pmtiles"));
+    }
 }
