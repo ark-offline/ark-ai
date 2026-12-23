@@ -110,6 +110,21 @@ pub struct IngestReport {
     pub chunks_created: usize,
 }
 
+/// Metadatos de un documento indexado (en disco o en sesión efímera en RAM).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredDocumentInfo {
+    pub filename: String,
+    pub rel_path: String,
+    pub sha256: String,
+    pub total_pages: u32,
+    pub chunks_count: usize,
+}
+
+/// Verifica si un nombre de archivo posee una extensión documental soportada (`.pdf`, `.md`, `.txt`).
+pub fn is_supported_filename(filename: &str) -> bool {
+    is_supported_document(Path::new(filename))
+}
+
 /// Fragmento recuperado mediante SQLite FTS5 con puntaje de relevancia y cita obligatoria.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SearchResult {
@@ -349,6 +364,158 @@ impl KnowledgeBase {
         }
 
         Ok(report)
+    }
+
+    /// Indexa un documento directamente desde bytes en memoria RAM (`.pdf`, `.md` o `.txt`),
+    /// sin realizar ninguna escritura en disco ni tocar el medio USB.
+    pub fn ingest_bytes(
+        &mut self,
+        filename: &str,
+        rel_path: &str,
+        raw_bytes: &[u8],
+    ) -> Result<StoredDocumentInfo> {
+        let virtual_path = Path::new(filename);
+        if !is_supported_document(virtual_path) {
+            bail!(
+                "Formato no soportado para `{filename}`: solo se aceptan `.pdf`, `.txt` y `.md`."
+            );
+        }
+
+        let sha256 = compute_sha256_hex(raw_bytes);
+        let extracted = extract_document(virtual_path, raw_bytes)?;
+
+        let existing: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT id FROM documents WHERE rel_path = ?1",
+                params![rel_path],
+                |row| row.get(0),
+            )
+            .optional()
+            .with_context(|| format!("Error al consultar estado previo de `{rel_path}` en RAM"))?;
+
+        let tx = self
+            .conn
+            .transaction()
+            .context("No se pudo iniciar transacción SQLite en memoria")?;
+
+        if let Some(existing_id) = existing {
+            tx.execute("DELETE FROM documents WHERE id = ?1", params![existing_id])
+                .with_context(|| {
+                    format!("No se pudo reemplazar el documento previo `{rel_path}`")
+                })?;
+        }
+
+        tx.execute(
+            "INSERT INTO documents (filename, rel_path, sha256, total_pages) VALUES (?1, ?2, ?3, ?4)",
+            params![filename, rel_path, &sha256, i64::from(extracted.total_pages)],
+        )
+        .with_context(|| format!("Error al registrar documento en memoria `{rel_path}`"))?;
+
+        let doc_id = tx.last_insert_rowid();
+        let mut chunks_created: usize = 0;
+
+        {
+            let mut insert_chunk = tx.prepare_cached(
+                "INSERT INTO chunks (doc_id, page_number, chunk_index, content) VALUES (?1, ?2, ?3, ?4)",
+            )?;
+            let mut insert_vec = tx.prepare_cached(
+                "INSERT INTO chunk_vectors (chunk_id, dims, vector) VALUES (?1, ?2, ?3)",
+            )?;
+            let dims_i64 = i64::try_from(EMBEDDING_DIMS).unwrap_or(256);
+
+            for (page_number, page_text) in &extracted.pages {
+                let page_chunks =
+                    split_into_chunks(page_text, DEFAULT_CHUNK_CHARS, DEFAULT_OVERLAP_CHARS);
+
+                for (chunk_idx, chunk_content) in page_chunks.iter().enumerate() {
+                    let chunk_idx_i64 = i64::try_from(chunk_idx).unwrap_or(i64::MAX);
+                    insert_chunk.execute(params![
+                        doc_id,
+                        i64::from(*page_number),
+                        chunk_idx_i64,
+                        chunk_content
+                    ])?;
+                    let chunk_id = tx.last_insert_rowid();
+
+                    if let Some(embedding) = embed_text_256(chunk_content) {
+                        let blob = encode_vector_f32_le(&embedding);
+                        insert_vec.execute(params![chunk_id, dims_i64, blob])?;
+                    }
+
+                    chunks_created += 1;
+                }
+            }
+        }
+
+        tx.commit()
+            .with_context(|| format!("Error al confirmar ingesta en memoria de `{rel_path}`"))?;
+
+        Ok(StoredDocumentInfo {
+            filename: filename.to_string(),
+            rel_path: rel_path.to_string(),
+            sha256,
+            total_pages: extracted.total_pages,
+            chunks_count: chunks_created,
+        })
+    }
+
+    /// Devuelve la cantidad de documentos actualmente indexados en la instancia.
+    pub fn document_count(&self) -> usize {
+        let count_i64: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM documents", [], |row| row.get(0))
+            .unwrap_or(0);
+        usize::try_from(count_i64.max(0)).unwrap_or(0)
+    }
+
+    /// Lista todos los documentos actualmente indexados junto con su conteo de fragmentos.
+    pub fn list_documents(&self) -> Result<Vec<StoredDocumentInfo>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached(
+                "SELECT
+                    d.filename,
+                    d.rel_path,
+                    d.sha256,
+                    d.total_pages,
+                    COUNT(c.id) AS chunks_count
+                 FROM documents d
+                 LEFT JOIN chunks c ON c.doc_id = d.id
+                 GROUP BY d.id
+                 ORDER BY d.id ASC",
+            )
+            .context("Error al listar documentos indexados")?;
+
+        let rows = stmt.query_map([], |row| {
+            let filename: String = row.get(0)?;
+            let rel_path: String = row.get(1)?;
+            let sha256: String = row.get(2)?;
+            let pages_i64: i64 = row.get(3)?;
+            let chunks_i64: i64 = row.get(4)?;
+            Ok(StoredDocumentInfo {
+                filename,
+                rel_path,
+                sha256,
+                total_pages: u32::try_from(pages_i64.max(1)).unwrap_or(1),
+                chunks_count: usize::try_from(chunks_i64.max(0)).unwrap_or(0),
+            })
+        })?;
+
+        let mut docs = Vec::new();
+        for item in rows {
+            docs.push(item?);
+        }
+        Ok(docs)
+    }
+
+    /// Elimina todos los documentos, fragmentos, entradas FTS5 y vectores de la base en curso.
+    pub fn clear_all(&mut self) -> Result<usize> {
+        let deleted = self
+            .conn
+            .execute("DELETE FROM documents", [])
+            .context("Error al vaciar documentos de la base SQLite")?;
+        Ok(deleted)
     }
 
     /// Realiza una búsqueda léxica tolerante a tildes y caracteres especiales usando `FTS5` + `BM25`.
@@ -1202,5 +1369,36 @@ mod tests {
         assert!(!hybrid_results.is_empty());
         assert_eq!(hybrid_results[0].filename, "potabilizacion.md");
         assert_eq!(hybrid_results[0].citation, "[potabilizacion.md - pág. 1]");
+    }
+
+    #[test]
+    fn ingest_bytes_indexes_markdown_and_pdf_purely_in_ram_and_clears() {
+        let mut kb = KnowledgeBase::open_in_memory().unwrap();
+        assert_eq!(kb.document_count(), 0);
+        assert!(is_supported_filename("bitacora.md"));
+        assert!(is_supported_filename("esquema.PDF"));
+        assert!(!is_supported_filename("ejecutable.exe"));
+
+        let info = kb
+            .ingest_bytes(
+                "bitacora_campo.md",
+                "session/bitacora_campo.md",
+                "Frecuencia local del repetidor táctico: 146.520 MHz simplex.".as_bytes(),
+            )
+            .unwrap();
+        assert_eq!(info.filename, "bitacora_campo.md");
+        assert_eq!(info.total_pages, 1);
+        assert!(info.chunks_count >= 1);
+        assert_eq!(kb.document_count(), 1);
+        assert_eq!(kb.list_documents().unwrap().len(), 1);
+
+        let hits = kb.search_hybrid("repetidor tactico 146.520", 3).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].citation, "[bitacora_campo.md - pág. 1]");
+
+        let removed = kb.clear_all().unwrap();
+        assert_eq!(removed, 1);
+        assert_eq!(kb.document_count(), 0);
+        assert!(kb.search_hybrid("146.520", 3).unwrap().is_empty());
     }
 }

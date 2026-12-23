@@ -4,6 +4,7 @@
   const CONVERSATIONS_KEY = 'ark_ai_conversations_v2';
   const MAX_CONVERSATIONS = 40;
   const MAX_IMAGE_DATA_URL_BYTES = 5 * 1024 * 1024;
+  const MAX_SESSION_DOC_BYTES = 25 * 1024 * 1024;
   const ALLOWED_PROFILES = ['strict_rag', 'code_engineer', 'field_medical', 'free_technical'];
 
   let conversations = [];
@@ -12,6 +13,8 @@
   let activeAbortController = null;
   let pendingImageDataUrl = null;
   let pendingImageName = '';
+  let sessionDocs = [];
+  let currentIdeAgent = 'cline';
   let currentView = 'chat';
   let userSelectedView = false;
   let initialStatusChecked = false;
@@ -41,6 +44,7 @@
   const modelPickerEngine = document.getElementById('model-picker-engine');
   const modelDropdown = document.getElementById('model-dropdown');
 
+  const openAgentsBtn = document.getElementById('open-agents-btn');
   const exportMdBtn = document.getElementById('export-md-btn');
   const lanShareBtn = document.getElementById('lan-share-btn');
 
@@ -55,6 +59,11 @@
 
   const chatForm = document.getElementById('chat-form');
   const promptInput = document.getElementById('prompt-input');
+  const attachDocBtn = document.getElementById('attach-doc-btn');
+  const sessionDocInput = document.getElementById('session-doc-input');
+  const sessionDocsBar = document.getElementById('session-docs-bar');
+  const sessionDocsChips = document.getElementById('session-docs-chips');
+  const clearSessionDocsBtn = document.getElementById('clear-session-docs-btn');
   const attachImageBtn = document.getElementById('attach-image-btn');
   const imageFileInput = document.getElementById('image-file-input');
   const imagePreviewBar = document.getElementById('image-preview-bar');
@@ -82,6 +91,17 @@
   const systemRefreshBtn = document.getElementById('system-refresh-btn');
   const openLanFromSysBtn = document.getElementById('open-lan-from-sys-btn');
   const sysDiagnosticNote = document.getElementById('sys-diagnostic-note');
+  const runBenchmarkBtn = document.getElementById('run-benchmark-btn');
+  const benchUsbSpeedEl = document.getElementById('bench-usb-speed');
+  const benchUsbDetailEl = document.getElementById('bench-usb-detail');
+  const benchRagLatencyEl = document.getElementById('bench-rag-latency');
+  const benchRagDetailEl = document.getElementById('bench-rag-detail');
+  const agentsPanelEl = document.getElementById('agents-panel');
+  const ideBaseUrlEl = document.getElementById('ide-base-url');
+  const copyBaseUrlBtn = document.getElementById('copy-base-url-btn');
+  const ideSnippetTitleEl = document.getElementById('ide-snippet-title');
+  const ideSnippetCodeEl = document.getElementById('ide-snippet-code');
+  const copyIdeSnippetBtn = document.getElementById('copy-ide-snippet-btn');
 
   const lanModal = document.getElementById('lan-modal');
   const lanModalClose = document.getElementById('lan-modal-close');
@@ -154,14 +174,25 @@
     updateExportButtonVisibility();
   }
 
+  function isSessionSource(src) {
+    const rel = String(src.rel_path || '');
+    const cite = String(src.citation || '');
+    return rel.indexOf('session/') === 0 || cite.indexOf('[Sesión]') === 0;
+  }
+
   function buildDocUrl(src) {
-    const encodedPath = String(src.rel_path || '')
+    const rel = String(src.rel_path || '');
+    const pageNum = typeof src.page_number === 'number' && src.page_number > 0 ? src.page_number : 1;
+    const isPdf = rel.toLowerCase().endsWith('.pdf');
+    if (rel.indexOf('session/') === 0) {
+      const nameOnly = rel.slice('session/'.length);
+      return '/api/session/docs/' + encodeURIComponent(nameOnly) + (isPdf ? ('#page=' + pageNum) : '');
+    }
+    const encodedPath = rel
       .split('/')
       .filter(Boolean)
       .map(encodeURIComponent)
       .join('/');
-    const pageNum = typeof src.page_number === 'number' && src.page_number > 0 ? src.page_number : 1;
-    const isPdf = String(src.rel_path || '').toLowerCase().endsWith('.pdf');
     return '/api/docs/' + encodedPath + (isPdf ? ('#page=' + pageNum) : '');
   }
 
@@ -552,14 +583,16 @@
       if (seen[key]) return;
       seen[key] = true;
 
+      const fromSession = isSessionSource(src);
       const link = document.createElement('a');
-      link.className = 'citation-chip';
+      link.className = 'citation-chip' + (fromSession ? ' session-source' : '');
       link.href = buildDocUrl(src);
       link.target = '_blank';
       link.rel = 'noopener';
       const pageLabel = src.page_number ? (' · p. ' + src.page_number) : '';
-      link.textContent = (src.filename || src.rel_path || 'documento') + pageLabel;
-      link.title = src.rel_path || src.citation || '';
+      const prefix = fromSession ? '[Sesión] ' : '';
+      link.textContent = prefix + (src.filename || src.rel_path || 'documento') + pageLabel;
+      link.title = src.citation || src.rel_path || '';
       container.appendChild(link);
     });
   }
@@ -968,12 +1001,15 @@
         const top = document.createElement('div');
         top.className = 'result-top';
 
+        const fromSession = isSessionSource(item);
         const citeLink = document.createElement('a');
-        citeLink.className = 'citation-chip';
+        citeLink.className = 'citation-chip' + (fromSession ? ' session-source' : '');
         citeLink.href = buildDocUrl(item);
         citeLink.target = '_blank';
         citeLink.rel = 'noopener';
-        citeLink.textContent = (item.filename || item.rel_path) + (item.page_number ? (' · p. ' + item.page_number) : '');
+        const prefix = fromSession ? '[Sesión] ' : '';
+        citeLink.textContent =
+          prefix + (item.filename || item.rel_path) + (item.page_number ? (' · p. ' + item.page_number) : '');
 
         const meta = document.createElement('span');
         meta.className = 'result-meta';
@@ -1413,8 +1449,244 @@
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
   }
 
+  // RAG Efímero en RAM (Drag & Drop / Upload en sesión)
+  function renderSessionDocsBar() {
+    sessionDocsChips.innerHTML = '';
+    if (!Array.isArray(sessionDocs) || sessionDocs.length === 0) {
+      sessionDocsBar.classList.add('hidden');
+      return;
+    }
+    sessionDocsBar.classList.remove('hidden');
+
+    sessionDocs.forEach(function (doc) {
+      const chip = document.createElement('span');
+      chip.className = 'session-doc-chip';
+      chip.textContent = '[Sesión] ' + doc.filename + ' · ' + doc.chunks_count + ' frag.';
+      chip.title =
+        doc.filename + ' (' + Math.max(1, Math.round((doc.size_bytes || 0) / 1024)) + ' KiB en RAM · ' +
+        doc.total_pages + ' pág.)';
+      sessionDocsChips.appendChild(chip);
+    });
+  }
+
+  async function loadSessionDocs() {
+    try {
+      const res = await fetch('/api/session/docs');
+      if (!res.ok) return;
+      const data = await res.json();
+      sessionDocs = Array.isArray(data.documents) ? data.documents : [];
+      renderSessionDocsBar();
+    } catch (_) {
+      // Mantener estado local
+    }
+  }
+
+  function isSupportedSessionDocName(name) {
+    const lower = String(name || '').toLowerCase();
+    return lower.endsWith('.pdf') || lower.endsWith('.txt') || lower.endsWith('.md');
+  }
+
+  async function uploadSessionDocFile(file) {
+    if (!file || !file.name) return;
+    if (!isSupportedSessionDocName(file.name)) {
+      showStatusBanner('err', 'Formato no soportado (' + file.name + '): usá archivos .pdf, .md o .txt.', false);
+      return;
+    }
+    if (file.size > MAX_SESSION_DOC_BYTES) {
+      showStatusBanner('err', 'El documento ' + file.name + ' supera el límite de 25 MiB en RAM.', false);
+      return;
+    }
+
+    attachDocBtn.disabled = true;
+    try {
+      const res = await fetch('/api/session/upload?filename=' + encodeURIComponent(file.name), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: file
+      });
+      if (res.status === 401) {
+        showPinOverlay('Ingresá el PIN para cargar documentos en la sesión.');
+        return;
+      }
+      const payload = await res.json().catch(function () { return {}; });
+      if (!res.ok) {
+        showStatusBanner('err', payload.error || ('Error HTTP ' + res.status + ' al indexar en RAM.'), false);
+        return;
+      }
+      if (payload.session && Array.isArray(payload.session.documents)) {
+        sessionDocs = payload.session.documents;
+        renderSessionDocsBar();
+      } else {
+        await loadSessionDocs();
+      }
+      useRagCheckbox.checked = true;
+      hideStatusBanner();
+    } catch (err) {
+      showStatusBanner('err', 'Error al cargar documento en RAM: ' + err.message, false);
+    } finally {
+      attachDocBtn.disabled = false;
+    }
+  }
+
+  async function clearSessionDocs() {
+    clearSessionDocsBtn.disabled = true;
+    try {
+      const res = await fetch('/api/session/docs', { method: 'DELETE' });
+      if (res.status === 401) {
+        showPinOverlay('Ingresá el PIN para limpiar documentos de la sesión.');
+        return;
+      }
+      const payload = await res.json().catch(function () { return {}; });
+      if (res.ok && payload.session && Array.isArray(payload.session.documents)) {
+        sessionDocs = payload.session.documents;
+      } else {
+        sessionDocs = [];
+      }
+      renderSessionDocsBar();
+    } catch (err) {
+      showStatusBanner('err', 'Error al limpiar RAM de sesión: ' + err.message, false);
+    } finally {
+      clearSessionDocsBtn.disabled = false;
+    }
+  }
+
+  function handleImageFileSelection(file) {
+    if (!file) return;
+    if (!file.type || file.type.indexOf('image/') !== 0) {
+      showStatusBanner('err', 'Solo se admiten archivos de imagen (PNG, JPEG, WebP).', false);
+      clearPendingImage();
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = function () {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      if (result.indexOf('data:image/') !== 0) {
+        showStatusBanner('err', 'No se pudo codificar la imagen localmente.', false);
+        clearPendingImage();
+        return;
+      }
+      if (result.length > MAX_IMAGE_DATA_URL_BYTES) {
+        showStatusBanner(
+          'err',
+          'La imagen supera el límite máximo de 5 MiB (' + Math.round(result.length / 1024) + ' KiB).',
+          false
+        );
+        clearPendingImage();
+        return;
+      }
+      pendingImageDataUrl = result;
+      pendingImageName = file.name || 'imagen';
+      imagePreviewThumb.src = result;
+      imagePreviewName.textContent = pendingImageName + ' · ' + Math.max(1, Math.round(result.length / 1024)) + ' KiB';
+      imagePreviewBar.classList.remove('hidden');
+    };
+    reader.onerror = function () {
+      showStatusBanner('err', 'Error al leer la imagen seleccionada.', false);
+      clearPendingImage();
+    };
+    reader.readAsDataURL(file);
+  }
+
+  // Panel Conectar Agentes / IDEs (API OpenAI Local)
+  function getActiveOpenAiBaseUrl() {
+    return window.location.origin + '/v1';
+  }
+
+  function getActiveModelIdForSnippet() {
+    if (lastStatusData && lastStatusData.active_model) {
+      return lastStatusData.active_model;
+    }
+    if (lastStatusData && lastStatusData.plan && lastStatusData.plan.recommended_model) {
+      return lastStatusData.plan.recommended_model;
+    }
+    return 'ark-local.gguf';
+  }
+
+  function renderIdeAgentPanel() {
+    const baseUrl = getActiveOpenAiBaseUrl();
+    const modelId = getActiveModelIdForSnippet();
+    ideBaseUrlEl.textContent = baseUrl;
+
+    if (currentIdeAgent === 'cline') {
+      ideSnippetTitleEl.textContent = 'Cline / Roo Code (OpenAI Compatible)';
+      ideSnippetCodeEl.textContent =
+        'API Provider: OpenAI Compatible\n' +
+        'Base URL:     ' + baseUrl + '\n' +
+        'API Key:      ark-offline\n' +
+        'Model ID:     ' + modelId;
+    } else if (currentIdeAgent === 'continue') {
+      ideSnippetTitleEl.textContent = 'Continue (~/.continue/config.yaml)';
+      ideSnippetCodeEl.textContent =
+        'models:\n' +
+        '  - name: Ark Local\n' +
+        '    provider: openai\n' +
+        '    model: ' + modelId + '\n' +
+        '    apiBase: ' + baseUrl + '\n' +
+        '    apiKey: ark-offline';
+    } else if (currentIdeAgent === 'opencode') {
+      ideSnippetTitleEl.textContent = 'OpenCode (opencode.json)';
+      ideSnippetCodeEl.textContent = JSON.stringify({
+        provider: {
+          ark: {
+            npm: '@ai-sdk/openai-compatible',
+            name: 'Ark Offline',
+            options: { baseURL: baseUrl, apiKey: 'ark-offline' },
+            models: { local: { id: modelId, name: 'Ark Local' } }
+          }
+        }
+      }, null, 2);
+    } else {
+      ideSnippetTitleEl.textContent = 'cURL / OpenAI SDK';
+      ideSnippetCodeEl.textContent =
+        'curl ' + baseUrl + '/chat/completions \\\n' +
+        '  -H "Content-Type: application/json" \\\n' +
+        '  -d \'{"model":"' + modelId + '","messages":[{"role":"user","content":"Hola"}]}\'';
+    }
+  }
+
+  // Benchmark local offline (USB + RAG)
+  async function executeLocalBenchmark() {
+    runBenchmarkBtn.disabled = true;
+    const prevLabel = runBenchmarkBtn.textContent;
+    runBenchmarkBtn.textContent = 'Midiendo...';
+    benchUsbDetailEl.textContent = 'Leyendo secuencialmente...';
+    benchRagDetailEl.textContent = 'Ejecutando consultas híbridas...';
+
+    try {
+      const res = await fetch('/api/benchmark', { method: 'POST' });
+      if (res.status === 401) {
+        showPinOverlay('Ingresá el PIN para ejecutar el benchmark.');
+        return;
+      }
+      const data = await res.json().catch(function () { return {}; });
+      if (!res.ok) {
+        benchUsbDetailEl.textContent = data.error || ('Error HTTP ' + res.status);
+        return;
+      }
+
+      const speed = typeof data.usb_read_mb_per_sec === 'number' ? data.usb_read_mb_per_sec.toFixed(2) : '0.00';
+      const mibRead = typeof data.usb_read_bytes === 'number'
+        ? (data.usb_read_bytes / (1024 * 1024)).toFixed(2)
+        : '0.00';
+      const latency = typeof data.rag_hybrid_avg_ms === 'number' ? data.rag_hybrid_avg_ms.toFixed(2) : '0.00';
+
+      benchUsbSpeedEl.textContent = speed + ' MB/s';
+      benchUsbDetailEl.textContent =
+        mibRead + ' MiB leídos · ' + (data.sampled_files || 0) + ' archivo(s)';
+      benchRagLatencyEl.textContent = latency + ' ms';
+      benchRagDetailEl.textContent =
+        (data.rag_queries_run || 0) + ' consultas RRF (' + (data.rag_source || 'local') + ')';
+    } catch (err) {
+      benchUsbDetailEl.textContent = 'Error: ' + err.message;
+    } finally {
+      runBenchmarkBtn.disabled = false;
+      runBenchmarkBtn.textContent = prevLabel;
+    }
+  }
+
   async function refreshAll() {
-    await Promise.all([loadLanInfo(), loadStatus(), loadModels(), loadTelemetry()]);
+    await Promise.all([loadLanInfo(), loadStatus(), loadModels(), loadTelemetry(), loadSessionDocs()]);
+    renderIdeAgentPanel();
   }
 
   // Event listeners
@@ -1487,6 +1759,51 @@
     }
   });
 
+  attachDocBtn.addEventListener('click', function () {
+    if (!attachDocBtn.disabled) sessionDocInput.click();
+  });
+
+  sessionDocInput.addEventListener('change', async function () {
+    const files = sessionDocInput.files ? Array.from(sessionDocInput.files) : [];
+    sessionDocInput.value = '';
+    for (let i = 0; i < files.length; i++) {
+      await uploadSessionDocFile(files[i]);
+    }
+  });
+
+  clearSessionDocsBtn.addEventListener('click', clearSessionDocs);
+
+  // Drag & Drop en área de conversación y composer
+  ['dragenter', 'dragover'].forEach(function (evtName) {
+    viewChat.addEventListener(evtName, function (ev) {
+      if (ev.dataTransfer && ev.dataTransfer.types && Array.from(ev.dataTransfer.types).indexOf('Files') !== -1) {
+        ev.preventDefault();
+        chatForm.classList.add('drag-over');
+      }
+    });
+  });
+
+  viewChat.addEventListener('dragleave', function (ev) {
+    if (!viewChat.contains(ev.relatedTarget)) {
+      chatForm.classList.remove('drag-over');
+    }
+  });
+
+  viewChat.addEventListener('drop', async function (ev) {
+    chatForm.classList.remove('drag-over');
+    if (!ev.dataTransfer || !ev.dataTransfer.files || ev.dataTransfer.files.length === 0) return;
+    ev.preventDefault();
+    const dropped = Array.from(ev.dataTransfer.files);
+    for (let i = 0; i < dropped.length; i++) {
+      const f = dropped[i];
+      if (f.type && f.type.indexOf('image/') === 0) {
+        handleImageFileSelection(f);
+      } else {
+        await uploadSessionDocFile(f);
+      }
+    }
+  });
+
   attachImageBtn.addEventListener('click', function () {
     if (!sendBtn.disabled) imageFileInput.click();
   });
@@ -1496,39 +1813,7 @@
   imageFileInput.addEventListener('change', function () {
     const file = imageFileInput.files && imageFileInput.files[0];
     if (!file) return;
-    if (!file.type || file.type.indexOf('image/') !== 0) {
-      showStatusBanner('err', 'Solo se admiten archivos de imagen (PNG, JPEG, WebP).', false);
-      clearPendingImage();
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = function () {
-      const result = typeof reader.result === 'string' ? reader.result : '';
-      if (result.indexOf('data:image/') !== 0) {
-        showStatusBanner('err', 'No se pudo codificar la imagen localmente.', false);
-        clearPendingImage();
-        return;
-      }
-      if (result.length > MAX_IMAGE_DATA_URL_BYTES) {
-        showStatusBanner(
-          'err',
-          'La imagen supera el límite máximo de 5 MiB (' + Math.round(result.length / 1024) + ' KiB).',
-          false
-        );
-        clearPendingImage();
-        return;
-      }
-      pendingImageDataUrl = result;
-      pendingImageName = file.name || 'imagen';
-      imagePreviewThumb.src = result;
-      imagePreviewName.textContent = pendingImageName + ' · ' + Math.max(1, Math.round(result.length / 1024)) + ' KiB';
-      imagePreviewBar.classList.remove('hidden');
-    };
-    reader.onerror = function () {
-      showStatusBanner('err', 'Error al leer la imagen seleccionada.', false);
-      clearPendingImage();
-    };
-    reader.readAsDataURL(file);
+    handleImageFileSelection(file);
   });
 
   chatForm.addEventListener('submit', function (ev) {
@@ -1561,7 +1846,36 @@
 
   exportMdBtn.addEventListener('click', exportCurrentMarkdown);
 
+  openAgentsBtn.addEventListener('click', function () {
+    renderIdeAgentPanel();
+    systemModal.classList.add('visible');
+    setTimeout(function () {
+      agentsPanelEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 30);
+  });
+
+  runBenchmarkBtn.addEventListener('click', executeLocalBenchmark);
+
+  copyBaseUrlBtn.addEventListener('click', function () {
+    copyToClipboard(getActiveOpenAiBaseUrl(), copyBaseUrlBtn);
+  });
+
+  copyIdeSnippetBtn.addEventListener('click', function () {
+    copyToClipboard(ideSnippetCodeEl.textContent || '', copyIdeSnippetBtn);
+  });
+
+  document.querySelectorAll('.ide-tab').forEach(function (tabBtn) {
+    tabBtn.addEventListener('click', function () {
+      currentIdeAgent = tabBtn.getAttribute('data-agent') || 'cline';
+      document.querySelectorAll('.ide-tab').forEach(function (b) {
+        b.classList.toggle('active', b === tabBtn);
+      });
+      renderIdeAgentPanel();
+    });
+  });
+
   hwStatusPill.addEventListener('click', function () {
+    renderIdeAgentPanel();
     systemModal.classList.add('visible');
     loadStatus();
     loadTelemetry();

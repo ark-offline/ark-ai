@@ -24,11 +24,16 @@ use tier_selector::{
 };
 use tokio::sync::{Mutex as AsyncMutex, Semaphore};
 
+use crate::benchmark::{BenchmarkResponse, run_local_benchmark};
 use crate::engine::{EngineStatus, EngineSupervisor, LLAMA_SERVER_PORT};
 use crate::kiwix::{KIWIX_SERVER_PORT, KiwixStatus, KiwixSupervisor};
 use crate::lan::{LanRuntimeConfig, constant_time_eq};
 use crate::paths::{
     RuntimePaths, is_safe_engine_identifier, normalize_engine_name, resolve_engine_binary,
+};
+use crate::session_rag::{
+    SESSION_UPLOAD_BODY_LIMIT_BYTES, SessionDocsStateResponse, SessionRagStore,
+    extract_session_upload_payload, fuse_usb_and_session_results, validate_session_filename,
 };
 use crate::sse::{QueueWaitGuard, spawn_llama_sse_proxy, sse_single_error};
 
@@ -199,6 +204,8 @@ pub struct AppState {
     pub supervisor: Arc<AsyncMutex<EngineSupervisor>>,
     pub kiwix_supervisor: Arc<AsyncMutex<KiwixSupervisor>>,
     pub knowledge_base: Arc<StdMutex<Option<KnowledgeBase>>>,
+    /// Índice RAG efímero en RAM (`:memory:`) para archivos arrastrados o cargados en la sesión.
+    pub session_rag: Arc<StdMutex<SessionRagStore>>,
     pub rag_status: RagStatus,
     pub lan_config: LanRuntimeConfig,
     pub inference_semaphore: Arc<Semaphore>,
@@ -238,12 +245,15 @@ impl AppState {
             .no_proxy()
             .build()?;
 
+        let session_rag = SessionRagStore::new()?;
+
         Ok(Self {
             hardware,
             runtime_paths,
             supervisor,
             kiwix_supervisor,
             knowledge_base: Arc::new(StdMutex::new(knowledge_base)),
+            session_rag: Arc::new(StdMutex::new(session_rag)),
             rag_status,
             lan_config,
             inference_semaphore: Arc::new(Semaphore::new(1)),
@@ -268,6 +278,8 @@ pub struct StatusResponse {
     pub rag_schema_version: Option<i32>,
     pub hybrid_search_available: bool,
     pub kiwix_status: KiwixStatus,
+    #[serde(default)]
+    pub session_docs_count: usize,
 }
 
 /// Respuesta de `GET /api/lan-info`.
@@ -552,6 +564,16 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/models/switch", post(post_engine_switch))
         .route("/api/engine/switch", post(post_engine_switch))
         .route("/api/search", get(get_search))
+        .route(
+            "/api/session/upload",
+            post(post_session_upload).layer(DefaultBodyLimit::max(SESSION_UPLOAD_BODY_LIMIT_BYTES)),
+        )
+        .route(
+            "/api/session/docs",
+            get(get_session_docs).delete(delete_session_docs),
+        )
+        .route("/api/session/docs/{filename}", get(get_session_doc_file))
+        .route("/api/benchmark", post(post_benchmark))
         .route("/api/docs/{*path}", get(get_biblioteca_doc))
         .route("/api/kiwix", get(proxy_kiwix))
         .route("/api/kiwix/", get(proxy_kiwix))
@@ -779,6 +801,14 @@ async fn get_status(State(state): State<Arc<AppState>>) -> Json<StatusResponse> 
         }
     };
 
+    let session_docs_count = {
+        let guard = state
+            .session_rag
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.document_count()
+    };
+
     Json(StatusResponse {
         hardware: state.hardware.clone(),
         plan,
@@ -788,6 +818,7 @@ async fn get_status(State(state): State<Arc<AppState>>) -> Json<StatusResponse> 
         rag_schema_version,
         hybrid_search_available,
         kiwix_status,
+        session_docs_count,
     })
 }
 
@@ -1076,7 +1107,7 @@ async fn get_search(
         .unwrap_or(DEFAULT_SEARCH_LIMIT)
         .min(MAX_SEARCH_LIMIT);
 
-    let search_outcome = {
+    let usb_outcome = {
         let guard = state
             .knowledge_base
             .lock()
@@ -1091,24 +1122,212 @@ async fn get_search(
         }
     };
 
-    match search_outcome {
-        None => (
+    let (has_session_docs, session_outcome) = {
+        let guard = state
+            .session_rag
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if guard.is_empty() {
+            (false, Ok(Vec::new()))
+        } else {
+            (
+                true,
+                guard.search(&params.q, limit, mode == SearchMode::Hybrid),
+            )
+        }
+    };
+
+    if usb_outcome.is_none() && !has_session_docs {
+        return (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(json!({
-                "error": "Base documental SQLite no disponible (MissingDb).",
+                "error": "Base documental SQLite no disponible (MissingDb) y sin documentos en sesión.",
                 "rag_status": state.rag_status
             })),
-        ),
-        Some(Ok(results)) => (
+        );
+    }
+
+    let usb_hits = match usb_outcome {
+        None => Vec::new(),
+        Some(Ok(hits)) => hits,
+        Some(Err(err)) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({
+                    "error": format!("Error al ejecutar búsqueda local en USB: {err}")
+                })),
+            );
+        }
+    };
+
+    let session_hits = match session_outcome {
+        Ok(hits) => hits,
+        Err(err) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({
+                    "error": format!("Error al ejecutar búsqueda en RAM de sesión: {err}")
+                })),
+            );
+        }
+    };
+
+    let results = fuse_usb_and_session_results(usb_hits, session_hits, limit);
+    (
+        StatusCode::OK,
+        Json(serde_json::to_value(SearchResponse { results }).unwrap_or_default()),
+    )
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct SessionUploadQuery {
+    filename: Option<String>,
+}
+
+/// `POST /api/session/upload`: carga e indexa un archivo `.pdf`, `.txt` o `.md` (<= 25 MiB)
+/// en el índice SQLite `:memory:` de la sesión sin escribir en el USB.
+async fn post_session_upload(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<SessionUploadQuery>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let (raw_filename, raw_bytes) =
+        match extract_session_upload_payload(&headers, query.filename.as_deref(), &body) {
+            Ok(pair) => pair,
+            Err((status, msg)) => {
+                return (status, Json(json!({ "error": msg }))).into_response();
+            }
+        };
+
+    let ingest_res = tokio::task::spawn_blocking({
+        let session_arc = Arc::clone(&state.session_rag);
+        move || {
+            let mut guard = session_arc
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let uploaded = guard.ingest_uploaded_file(&raw_filename, raw_bytes)?;
+            let snapshot = guard.snapshot();
+            Ok::<_, (StatusCode, String)>((uploaded, snapshot))
+        }
+    })
+    .await;
+
+    match ingest_res {
+        Ok(Ok((uploaded, snapshot))) => (
             StatusCode::OK,
-            Json(serde_json::to_value(SearchResponse { results }).unwrap_or_default()),
-        ),
-        Some(Err(err)) => (
+            Json(json!({
+                "uploaded": uploaded,
+                "session": snapshot
+            })),
+        )
+            .into_response(),
+        Ok(Err((status, msg))) => (status, Json(json!({ "error": msg }))).into_response(),
+        Err(join_err) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({
-                "error": format!("Error al ejecutar búsqueda FTS5 local: {err}")
+                "error": format!("Fallo interno al indexar documento en RAM: {join_err}")
             })),
-        ),
+        )
+            .into_response(),
+    }
+}
+
+/// `GET /api/session/docs`: lista los documentos activos en la sesión efímera en RAM.
+async fn get_session_docs(State(state): State<Arc<AppState>>) -> Json<SessionDocsStateResponse> {
+    let guard = state
+        .session_rag
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    Json(guard.snapshot())
+}
+
+/// `DELETE /api/session/docs`: elimina todos los documentos e índices efímeros de la RAM.
+async fn delete_session_docs(State(state): State<Arc<AppState>>) -> Response {
+    let mut guard = state
+        .session_rag
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    match guard.clear() {
+        Ok(removed) => {
+            let snapshot = guard.snapshot();
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "removed_documents": removed,
+                    "session": snapshot
+                })),
+            )
+                .into_response()
+        }
+        Err(msg) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": msg })),
+        )
+            .into_response(),
+    }
+}
+
+/// `GET /api/session/docs/{filename}`: sirve desde RAM el documento efímero para abrir citas `[Sesión]`.
+async fn get_session_doc_file(
+    State(state): State<Arc<AppState>>,
+    AxumPath(filename): AxumPath<String>,
+) -> Response {
+    let safe_name = match validate_session_filename(&filename) {
+        Ok(name) => name,
+        Err((status, msg)) => {
+            return (status, Json(json!({ "error": msg }))).into_response();
+        }
+    };
+
+    let maybe_bytes = {
+        let guard = state
+            .session_rag
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.get_raw_file(&safe_name)
+    };
+
+    let Some(bytes) = maybe_bytes else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({
+                "error": format!("El documento `{safe_name}` no está cargado en la sesión actual.")
+            })),
+        )
+            .into_response();
+    };
+
+    let content_type = content_type_for_doc(Path::new(&safe_name));
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, content_type),
+            (header::CONTENT_DISPOSITION, "inline"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        bytes,
+    )
+        .into_response()
+}
+
+/// `POST /api/benchmark`: mide velocidad de lectura secuencial (solo lectura) y latencia RAG híbrida.
+async fn post_benchmark(State(state): State<Arc<AppState>>) -> Response {
+    let base_dir = state.runtime_paths.base_dir.clone();
+    let usb_kb = Arc::clone(&state.knowledge_base);
+    let session_rag = Arc::clone(&state.session_rag);
+
+    match tokio::task::spawn_blocking(move || run_local_benchmark(&base_dir, &usb_kb, &session_rag))
+        .await
+    {
+        Ok(report) => (StatusCode::OK, Json::<BenchmarkResponse>(report)).into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({
+                "error": format!("Fallo al ejecutar benchmark local: {err}")
+            })),
+        )
+            .into_response(),
     }
 }
 
@@ -1656,33 +1875,64 @@ fn retrieve_rag_for_chat(
         return (None, Vec::new());
     };
 
-    let guard = state
-        .knowledge_base
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (has_usb_kb, usb_hits) = {
+        let guard = state
+            .knowledge_base
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
 
-    let Some(ref kb) = *guard else {
-        return (None, Vec::new());
+        match guard.as_ref() {
+            None => (false, Vec::new()),
+            Some(kb) => match kb.search_hybrid(query, RAG_CHAT_TOP_K) {
+                Ok(hits) => (true, hits),
+                Err(err) => {
+                    tracing::warn!(error = %err, "Fallo al consultar búsqueda híbrida USB durante chat");
+                    (true, Vec::new())
+                }
+            },
+        }
     };
 
-    match kb.search_hybrid(query, RAG_CHAT_TOP_K) {
-        Ok(hits) => {
-            if hits.is_empty()
-                && matches!(
-                    profile,
-                    PromptProfile::FreeTechnical | PromptProfile::CodeEngineer
-                )
-            {
-                (None, Vec::new())
-            } else {
-                let formatted = format_rag_context(&hits);
-                (Some(formatted), hits)
+    let (has_session_docs, session_hits) = {
+        let guard = state
+            .session_rag
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+        if guard.is_empty() {
+            (false, Vec::new())
+        } else {
+            match guard.search(query, RAG_CHAT_TOP_K, true) {
+                Ok(hits) => (true, hits),
+                Err(err) => {
+                    tracing::warn!(error = %err, "Fallo al consultar búsqueda híbrida de sesión en RAM durante chat");
+                    (true, Vec::new())
+                }
             }
         }
-        Err(err) => {
-            tracing::warn!(error = %err, "Fallo al consultar búsqueda híbrida durante chat; continuando sin contexto RAG");
-            (None, Vec::new())
-        }
+    };
+
+    if !has_usb_kb && !has_session_docs {
+        return (None, Vec::new());
+    }
+
+    let combined_limit = if has_usb_kb && has_session_docs {
+        RAG_CHAT_TOP_K + 2
+    } else {
+        RAG_CHAT_TOP_K
+    };
+    let hits = fuse_usb_and_session_results(usb_hits, session_hits, combined_limit);
+
+    if hits.is_empty()
+        && matches!(
+            profile,
+            PromptProfile::FreeTechnical | PromptProfile::CodeEngineer
+        )
+    {
+        (None, Vec::new())
+    } else {
+        let formatted = format_rag_context(&hits);
+        (Some(formatted), hits)
     }
 }
 
@@ -3272,6 +3522,278 @@ recommended_vram_mb = 512
             switch_json["plan"]["recommended_model"],
             "qwen2.5-3b-abliterated.gguf"
         );
+
+        server_handle.abort();
+    }
+
+    #[tokio::test]
+    async fn ephemeral_ram_session_rag_combines_with_usb_marks_sesion_writes_zero_disk_and_clears()
+    {
+        let tmp = TempTestDir::new("session_ram_rag");
+        let docs_dir = tmp.path.join("biblioteca");
+        let rag_dir = tmp.path.join("rag");
+        fs::create_dir_all(&docs_dir).unwrap();
+        fs::create_dir_all(&rag_dir).unwrap();
+
+        fs::write(
+            docs_dir.join("manual_usb.md"),
+            "Protocolo permanente USB: el regulador solar principal opera a 24 voltios nominales.",
+        )
+        .unwrap();
+
+        let db_path = rag_dir.join("knowledge.sqlite");
+        {
+            let mut writer_kb = KnowledgeBase::open(&db_path).unwrap();
+            writer_kb.ingest_directory(&docs_dir).unwrap();
+        }
+
+        // Mock upstream LLM que eco-devuelve el bloque system para verificar inyección combinada USB + [Sesión]
+        let mock_engine = Router::new().route(
+            "/v1/chat/completions",
+            post(|Json(body): Json<Value>| async move {
+                let sys = body["messages"][0]["content"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string();
+                (
+                    StatusCode::OK,
+                    Json(json!({
+                        "choices": [{
+                            "message": { "role": "assistant", "content": sys }
+                        }]
+                    })),
+                )
+            }),
+        );
+        let mock_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mock_addr = mock_listener.local_addr().unwrap();
+        let mock_handle = tokio::spawn(async move {
+            let _ = axum::serve(mock_listener, mock_engine).await;
+        });
+
+        let (hw, plan) = dummy_hw_and_plan();
+        let paths = dummy_paths(&tmp.path);
+        let supervisor = Arc::new(AsyncMutex::new(EngineSupervisor::new_running_for_test(
+            plan,
+        )));
+        let kiwix_sup = dummy_kiwix(&paths);
+        let (kb, rag_status) = open_rag_or_degrade(&paths.knowledge_db_path);
+        let mut state_inner = AppState::new(
+            hw,
+            paths,
+            supervisor,
+            kiwix_sup,
+            kb,
+            rag_status,
+            default_local_lan_cfg(),
+        )
+        .unwrap();
+        state_inner.engine_chat_url = format!("http://{mock_addr}/v1/chat/completions");
+        let (addr, server_handle) = spawn_test_app(Arc::new(state_inner)).await;
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+        // 1) Rechazar extensiones inválidas y path traversal en POST /api/session/upload
+        let bad_ext = client
+            .post(format!(
+                "http://{addr}/api/session/upload?filename=payload.exe"
+            ))
+            .body("MZ_FAKE")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad_ext.status(), reqwest::StatusCode::BAD_REQUEST);
+
+        let bad_traversal = client
+            .post(format!(
+                "http://{addr}/api/session/upload?filename=../escape.md"
+            ))
+            .body("escape")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad_traversal.status(), reqwest::StatusCode::BAD_REQUEST);
+
+        // 2) Subir documento efímero vía binario directo + otro vía multipart/form-data
+        let up_res = client
+            .post(format!(
+                "http://{addr}/api/session/upload?filename=bitacora_sesion.md"
+            ))
+            .header("content-type", "application/octet-stream")
+            .body("Nota efímera en RAM: el regulador solar auxiliar secundario entrega 48 voltios.")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(up_res.status(), reqwest::StatusCode::OK);
+        let up_json: Value = up_res.json().await.unwrap();
+        assert_eq!(up_json["uploaded"]["filename"], "bitacora_sesion.md");
+        assert_eq!(up_json["session"]["documents"].as_array().unwrap().len(), 1);
+
+        let boundary = "----ArkTestBoundary991";
+        let multipart_body = format!(
+            "--{boundary}\r\n\
+             Content-Disposition: form-data; name=\"file\"; filename=\"inventario_ram.txt\"\r\n\
+             Content-Type: text/plain\r\n\r\n\
+              Fusibles térmicos de repuesto ubicados en gabinete B4.\r\n\
+             --{boundary}--\r\n"
+        );
+        let mp_res = client
+            .post(format!("http://{addr}/api/session/upload"))
+            .header(
+                "content-type",
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .body(multipart_body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(mp_res.status(), reqwest::StatusCode::OK);
+
+        // Confirmar 0 escrituras de archivos de sesión en el directorio biblioteca/ del USB
+        assert!(!docs_dir.join("bitacora_sesion.md").exists());
+        assert!(!docs_dir.join("inventario_ram.txt").exists());
+        assert!(!tmp.path.join("session").exists());
+
+        // 3) GET /api/session/docs/{filename} sirve los bytes crudos desde RAM
+        let raw_doc_res = client
+            .get(format!("http://{addr}/api/session/docs/bitacora_sesion.md"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(raw_doc_res.status(), reqwest::StatusCode::OK);
+        assert!(raw_doc_res.text().await.unwrap().contains("48 voltios"));
+
+        // 4) Búsqueda y Chat combinan USB permanente + [Sesión] en RAM
+        let search_res = client
+            .get(format!("http://{addr}/api/search?q=regulador+solar"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(search_res.status(), reqwest::StatusCode::OK);
+        let search_body: SearchResponse = search_res.json().await.unwrap();
+        assert!(
+            search_body
+                .results
+                .iter()
+                .any(|r| r.citation == "[manual_usb.md - pág. 1]")
+        );
+        assert!(
+            search_body
+                .results
+                .iter()
+                .any(|r| r.citation == "[Sesión] [bitacora_sesion.md - pág. 1]")
+        );
+
+        let chat_res = client
+            .post(format!("http://{addr}/api/chat"))
+            .json(&json!({
+                "messages": [{ "role": "user", "content": "regulador solar voltios" }],
+                "use_rag": true
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(chat_res.status(), reqwest::StatusCode::OK);
+        let chat_json: Value = chat_res.json().await.unwrap();
+        let injected_sys = chat_json["reply"].as_str().unwrap();
+        assert!(injected_sys.contains("[manual_usb.md - pág. 1]"));
+        assert!(injected_sys.contains("[Sesión] [bitacora_sesion.md - pág. 1]"));
+
+        // 5) DELETE /api/session/docs limpia toda la sesión en RAM
+        let del_res = client
+            .delete(format!("http://{addr}/api/session/docs"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(del_res.status(), reqwest::StatusCode::OK);
+        let del_json: Value = del_res.json().await.unwrap();
+        assert_eq!(del_json["removed_documents"], 2);
+        assert_eq!(
+            del_json["session"]["documents"].as_array().unwrap().len(),
+            0
+        );
+
+        let after_del_file = client
+            .get(format!("http://{addr}/api/session/docs/bitacora_sesion.md"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(after_del_file.status(), reqwest::StatusCode::NOT_FOUND);
+
+        let after_search: SearchResponse = client
+            .get(format!("http://{addr}/api/search?q=regulador+solar"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(
+            after_search
+                .results
+                .iter()
+                .all(|r| !r.citation.contains("[Sesión]"))
+        );
+
+        server_handle.abort();
+        mock_handle.abort();
+    }
+
+    #[tokio::test]
+    async fn api_benchmark_measures_readonly_usb_throughput_and_hybrid_rag_latency() {
+        let tmp = TempTestDir::new("local_benchmark");
+        let docs_dir = tmp.path.join("biblioteca");
+        let rag_dir = tmp.path.join("rag");
+        fs::create_dir_all(&docs_dir).unwrap();
+        fs::create_dir_all(&rag_dir).unwrap();
+
+        let payload_md =
+            "Manual de energía solar, protocolos de agua y configuración de red local.\n"
+                .repeat(512);
+        fs::write(docs_dir.join("energia.md"), payload_md).unwrap();
+
+        let db_path = rag_dir.join("knowledge.sqlite");
+        {
+            let mut writer_kb = KnowledgeBase::open(&db_path).unwrap();
+            writer_kb.ingest_directory(&docs_dir).unwrap();
+        }
+
+        let (hw, plan) = dummy_hw_and_plan();
+        let paths = dummy_paths(&tmp.path);
+        let supervisor = Arc::new(AsyncMutex::new(EngineSupervisor::spawn_or_degrade(
+            &paths, &plan,
+        )));
+        let kiwix_sup = dummy_kiwix(&paths);
+        let (kb, rag_status) = open_rag_or_degrade(&paths.knowledge_db_path);
+        let state = Arc::new(
+            AppState::new(
+                hw,
+                paths,
+                supervisor,
+                kiwix_sup,
+                kb,
+                rag_status,
+                default_local_lan_cfg(),
+            )
+            .unwrap(),
+        );
+        let (addr, server_handle) = spawn_test_app(state).await;
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+        let bench_res = client
+            .post(format!("http://{addr}/api/benchmark"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bench_res.status(), reqwest::StatusCode::OK);
+        let report: BenchmarkResponse = bench_res.json().await.unwrap();
+
+        assert_eq!(report.read_source, "usb_data");
+        assert!(report.sampled_files >= 2);
+        assert!(report.usb_read_bytes > 0);
+        assert!(report.usb_read_mb_per_sec >= 0.0 && report.usb_read_mb_per_sec.is_finite());
+        assert_eq!(report.rag_source, "usb");
+        assert_eq!(report.rag_queries_run, 5);
+        assert!(report.rag_hybrid_avg_ms >= 0.0 && report.rag_hybrid_avg_ms.is_finite());
 
         server_handle.abort();
     }

@@ -958,6 +958,66 @@ button, input, select, textarea {
   border-color: var(--border-strong);
 }
 
+.composer-shell.drag-over {
+  border-color: var(--text-primary);
+  background: var(--bg-elevated);
+}
+
+.session-docs-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 2px 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.session-docs-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.session-doc-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--ok-bg);
+  border: 1px solid rgba(52, 211, 153, 0.28);
+  color: var(--ok);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  max-width: 260px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.session-clear-btn {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-secondary);
+  border-radius: 8px;
+  padding: 3px 8px;
+  font-size: 0.73rem;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 150ms var(--ease), color 150ms var(--ease);
+}
+
+.session-clear-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.citation-chip.session-source {
+  border-color: rgba(52, 211, 153, 0.3);
+  color: var(--ok);
+}
+
 .image-preview-bar {
   display: flex;
   flex-wrap: wrap;
@@ -1448,6 +1508,127 @@ button, input, select, textarea {
   word-break: break-word;
 }
 
+.no-margin {
+  margin-bottom: 0;
+}
+
+.sys-panel {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sys-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sys-panel-sub {
+  margin: 2px 0 0;
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+}
+
+.benchmark-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.bench-metric {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.bench-label {
+  font-size: 0.72rem;
+  color: var(--text-tertiary);
+}
+
+.bench-value {
+  font-family: var(--font-mono);
+  font-size: 1.05rem;
+  color: var(--text-primary);
+}
+
+.bench-sub {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--text-secondary);
+}
+
+.ide-url-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+}
+
+.ide-url-label {
+  font-size: 0.73rem;
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+.ide-url-code {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ide-tabs {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.ide-tab {
+  height: 27px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  cursor: pointer;
+  transition: background 150ms var(--ease), color 150ms var(--ease);
+}
+
+.ide-tab.active,
+.ide-tab:hover {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+
+.compact-code {
+  margin: 0;
+}
+
+.compact-code pre {
+  max-height: 155px;
+  font-size: 0.77rem;
+}
+
 .qr-box {
   width: 210px;
   height: 210px;
@@ -1555,7 +1736,8 @@ button, input, select, textarea {
   }
 
   .starter-grid,
-  .system-grid {
+  .system-grid,
+  .benchmark-grid {
     grid-template-columns: 1fr;
   }
 

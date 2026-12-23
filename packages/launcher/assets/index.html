@@ -83,6 +83,13 @@
         </div>
 
         <div class="topbar-right">
+          <button id="open-agents-btn" class="topbar-btn" type="button" title="Conectar agentes locales e IDEs (API OpenAI compatible)">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="16 18 22 12 16 6"/>
+              <polyline points="8 6 2 12 8 18"/>
+            </svg>
+            <span>Agentes / API</span>
+          </button>
           <button id="export-md-btn" class="topbar-btn hidden" type="button" title="Exportar conversación actual a Markdown (.md)">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
@@ -150,6 +157,14 @@
         <div class="composer-dock">
           <form id="chat-form" class="composer-shell">
             <input id="image-file-input" type="file" accept="image/*" class="hidden">
+            <input id="session-doc-input" type="file" accept=".pdf,.txt,.md,application/pdf,text/plain,text/markdown" multiple class="hidden">
+
+            <div id="session-docs-bar" class="session-docs-bar hidden" aria-live="polite">
+              <div id="session-docs-chips" class="session-docs-chips"></div>
+              <button id="clear-session-docs-btn" class="session-clear-btn" type="button" title="Eliminar documentos efímeros de la memoria RAM">
+                Limpiar RAM
+              </button>
+            </div>
 
             <div id="image-preview-bar" class="image-preview-bar hidden">
               <div class="image-thumb-card">
@@ -165,14 +180,25 @@
               id="prompt-input"
               class="composer-textarea"
               rows="1"
-              placeholder="Escribí una consulta local..."
+              placeholder="Escribí una consulta local o arrastrá PDF, MD, TXT en RAM..."
             ></textarea>
 
             <div class="composer-toolbar">
               <div class="composer-tools-left">
+                <button id="attach-doc-btn" class="composer-plus-btn" type="button" title="Cargar documento efímero en RAM (.pdf, .md, .txt · máx. 25 MB, sin escribir en USB)" aria-label="Cargar documento en RAM">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                    <polyline points="14 2 14 8 20 8"/>
+                    <line x1="12" y1="18" x2="12" y2="12"/>
+                    <line x1="9" y1="15" x2="15" y2="15"/>
+                  </svg>
+                </button>
+
                 <button id="attach-image-btn" class="composer-plus-btn" type="button" title="Adjuntar imagen (máx. 5 MiB)" aria-label="Adjuntar imagen">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M12 5v14M5 12h14"/>
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="3" y="3" width="18" height="18" rx="2"/>
+                    <circle cx="8.5" cy="8.5" r="1.5"/>
+                    <polyline points="21 15 16 10 5 21"/>
                   </svg>
                 </button>
 
@@ -317,6 +343,60 @@
       </div>
 
       <div id="sys-diagnostic-note" class="sys-note hidden"></div>
+
+      <!-- Benchmark Local Offline (USB + RAG) -->
+      <div class="sys-panel">
+        <div class="sys-panel-head">
+          <div>
+            <div class="sys-block-title no-margin">Benchmark Local Offline (Solo Lectura)</div>
+            <p class="sys-panel-sub">Mide lectura secuencial del medio y latencia híbrida SQLite FTS5 + Vector</p>
+          </div>
+          <button id="run-benchmark-btn" class="topbar-btn" type="button">Ejecutar benchmark</button>
+        </div>
+        <div id="benchmark-results" class="benchmark-grid">
+          <div class="bench-metric">
+            <span class="bench-label">Lectura secuencial</span>
+            <strong id="bench-usb-speed" class="bench-value">— MB/s</strong>
+            <span id="bench-usb-detail" class="bench-sub">Sin ejecutar</span>
+          </div>
+          <div class="bench-metric">
+            <span class="bench-label">Consulta híbrida RAG</span>
+            <strong id="bench-rag-latency" class="bench-value">— ms</strong>
+            <span id="bench-rag-detail" class="bench-sub">Promedio por búsqueda</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Panel Conectar Agentes / IDEs (API OpenAI Local) -->
+      <div id="agents-panel" class="sys-panel">
+        <div class="sys-panel-head">
+          <div>
+            <div class="sys-block-title no-margin">Conectar Agentes e IDEs (API OpenAI Local)</div>
+            <p class="sys-panel-sub">Compatible con Cline, Continue, OpenCode y clientes OpenAI sin tráfico externo</p>
+          </div>
+        </div>
+
+        <div class="ide-url-row">
+          <span class="ide-url-label">Base URL</span>
+          <code id="ide-base-url" class="ide-url-code">/v1</code>
+          <button id="copy-base-url-btn" class="code-copy-btn" type="button">Copiar URL</button>
+        </div>
+
+        <div class="ide-tabs" role="tablist" aria-label="Configuración por cliente">
+          <button class="ide-tab active" type="button" data-agent="cline">Cline</button>
+          <button class="ide-tab" type="button" data-agent="continue">Continue</button>
+          <button class="ide-tab" type="button" data-agent="opencode">OpenCode</button>
+          <button class="ide-tab" type="button" data-agent="curl">cURL / SDK</button>
+        </div>
+
+        <div class="code-block compact-code">
+          <div class="code-block-header">
+            <span id="ide-snippet-title">Cline / Roo Code</span>
+            <button id="copy-ide-snippet-btn" type="button" class="code-copy-btn">Copiar</button>
+          </div>
+          <pre><code id="ide-snippet-code"></code></pre>
+        </div>
+      </div>
 
       <div class="modal-footer">
         <button id="open-lan-from-sys-btn" class="topbar-btn hidden" type="button">Red LAN y Código QR</button>

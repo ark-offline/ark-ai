@@ -1,11 +1,13 @@
 //! Punto de entrada portable de `ark-ai` (0 % red externa en runtime, cero instalación en el host).
 
+mod benchmark;
 mod cli;
 mod engine;
 mod kiwix;
 mod lan;
 mod paths;
 mod server;
+mod session_rag;
 mod sse;
 
 use std::net::SocketAddr;
