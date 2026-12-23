@@ -24,12 +24,12 @@ jobs:
             platform: linux-x86_64-musl
             target: x86_64-unknown-linux-musl
           # macOS Apple Silicon (M1 / M2 / M3 / M4)
-          - os: macos-latest
+          - os: macos-15-intel
             platform: macos-aarch64
             target: aarch64-apple-darwin
             macos_deployment_target: "11.0"
-          # macOS Intel (cross-compiled via universal Apple SDK on macos-latest)
-          - os: macos-latest
+          # macOS Intel
+          - os: macos-15-intel
             platform: macos-x86_64
             target: x86_64-apple-darwin
             macos_deployment_target: "10.15"
