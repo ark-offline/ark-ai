@@ -1,6 +1,6 @@
 # Hoja de Ruta (`ROADMAP`) — `ark-ai`
 
-Esta hoja de ruta registra los hitos completados hasta `v1.0.0` y define la evolución planificada de `ark-ai` desde `v1.1.0` hasta `v1.4.0`, manteniendo siempre las garantías innegociables de **0 % red en runtime**, **cero instalación** y **operación sobre medios de solo lectura**.
+Esta hoja de ruta registra los hitos completados desde `v1.0.0` hasta `v1.5.0`, manteniendo siempre las garantías innegociables de **0 % red en runtime**, **cero instalación** y **operación sobre medios de solo lectura**.
 
 ---
 
@@ -58,3 +58,14 @@ Esta hoja de ruta registra los hitos completados hasta `v1.0.0` y define la evol
 - [x] **Selector de Personas y UI multimodal (`packages/launcher`):** 4 perfiles tácticos (`strict_rag`, `code_engineer`, `field_medical`, `free_technical`), adjunto de imágenes 100 % client-side (`FileReader.readAsDataURL`) y badge de motor / aviso de binario faltante en el selector web.
 - [x] **Catálogo maestro (`docs/catalog.master.toml`):** Modelos organizados por tier y tamaño de USB (16/32/64/128 GB), incluyendo `Qwen 3.8 Flash Next SC117` sobre `strata` y `Qwen3-VL 8B` con `mmproj`.
 - [x] **Empaquetado `strata`, Tor opt-in aislado y Android APKs (`packages/usb-builder`):** Soporte SHA-256 verificado para `engines/strata/`, `plugins/tor/` (con scripts separados que advierten requerir red fuera del núcleo `ark-ai`) y `apps/android/` (`PrivateLM.apk` u otros `.apk` para sideloading offline).
+
+---
+
+## `v1.5.0` — RAG Efímero en RAM, Mapas Offline `.pmtiles`, Agentes Locales y Presets USB *(Completado)*
+
+**Objetivo:** Permitir análisis documental efímero en RAM sin tocar el USB en solo lectura, integrar cartografía offline en archivo único `.pmtiles` sin dependencias externas, facilitar la conexión con agentes/IDEs de programación locales y estandarizar el armado de kits USB mediante perfiles curados.
+
+- [x] **RAG Efímero en RAM (`packages/launcher` y `core/rag-engine`):** Índice SQLite `:memory:` por sesión (`POST /api/session/upload`, `GET / DELETE /api/session/docs`, *Drag & Drop* de `.pdf`/`.md`/`.txt` <= `25 MiB`) fusionado vía RRF con la biblioteca permanente del USB bajo citas `[Sesión]` y `0` escrituras en disco.
+- [x] **Panel de Agentes / IDEs y Benchmark Local (`packages/launcher`):** Snippets listos para copiar en 1 clic hacia `/v1` (Cline, Continue, OpenCode, `curl`) y benchmark en solo lectura (`POST /api/benchmark`) de velocidad secuencial USB (`MB/s`) y latencia RAG híbrida (`ms`).
+- [x] **Mapas Offline `.pmtiles` (`packages/launcher` y `packages/usb-builder`):** Servidor HTTP `Range` RFC 9110 (`206 Partial Content` / `416` en bloques de `64 KiB`), lector/visor interactivo PMTiles v3 en JS puro (raster + inspector MVT, `0 %` CDNs) y verificación `SHA-256` de `maps/` en `CHECKSUMS.sha256`.
+- [x] **Presets Curados (`usb-builder init`):** Subcomando `usb-builder init --preset <dev|survival|medical> --out <dir>` y `--list-presets` que estructura el kit (`docs/`, `models/`, `engines/`, `maps/`, `zim/`), `manifest.toml`, `models/catalog.toml` y `README_USB.txt` sin conexiones a Internet.

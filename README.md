@@ -1,35 +1,36 @@
 <img src="docs/assets/logo.svg" alt="Ark" width="64" />
 
-# `ark-ai` (`v1.4.1`)
+# `ark-ai` (`v1.5.0`)
 
 **English** | **[Español](docs/README.es.md)**
 
 [![CI](https://github.com/ark-offline/ark-ai/actions/workflows/ci.yml/badge.svg)](.github/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Rust: Edition 2024](https://img.shields.io/badge/Rust-Edition_2024-orange.svg)](Cargo.toml)
-[![Version: 1.4.1](https://img.shields.io/badge/version-1.4.1-success.svg)](CHANGELOG.md)
+[![Version: 1.5.0](https://img.shields.io/badge/version-1.5.0-success.svg)](CHANGELOG.md)
 
 > **100 % air-gapped, read-only USB AI & offline knowledge vault written in pure Rust.**
-> Runs zero-install from removable media with `0 %` external network traffic at runtime (`127.0.0.1` loopback), automatic hardware probing, hybrid SQLite RAG, multi-engine inference, and graceful degradation when no GPU or LLM is present.
+> Runs zero-install from removable media with `0 %` external network traffic at runtime (`127.0.0.1` loopback), automatic hardware probing, hybrid + ephemeral RAM SQLite RAG, multi-engine inference, single-file `.pmtiles` offline maps, and graceful degradation when no GPU or LLM is present.
 
 ---
 
-## Verified Binary Footprint (`v1.4.1` `--release`)
+## Verified Binary Footprint (`v1.5.0` `--release`)
 
-| Metric | Measured Result (`v1.4.1`) | Scope & Notes |
+| Metric | Measured Result (`v1.5.0`) | Scope & Notes |
 | :--- | :--- | :--- |
-| **`launcher.exe`** (`--release`) | **`5.72 MiB`** (`6.00 MB` / `6,001,664` bytes) | Embedded web UI, `axum` server, `rusqlite` (`bundled`), `hw-probe`, `tier-selector`, OpenAI API proxy, SVG QR |
-| **`usb-builder.exe`** (`--release`) | **`3.10 MiB`** (`3.26 MB` / `3,255,296` bytes) | Document ingestion (`lopdf` + FTS5 + 256-dim vectors), USB packager, `CHECKSUMS.sha256` generator & verifier |
-| **Workspace Test Suite** | **`72 / 72` passing** (`0` failed, `0` ignored) | `hw-probe` (7), `launcher` (34), `rag-engine` (11), `tier-selector` (12), `usb-builder` (8) on Windows x86_64 |
+| **`launcher.exe`** (`--release`) | **`6.74 MiB`** (`7.07 MB` / `7,065,088` bytes) | Modular web UI + PMTiles v3 viewer, `axum`, `rusqlite` (`bundled`), `:memory:` session RAG, HTTP `Range` maps, OpenAI `/v1` proxy, benchmark, SVG QR |
+| **`usb-builder.exe`** (`--release`) | **`3.16 MiB`** (`3.32 MB` / `3,316,224` bytes) | Curated `init --preset`, document ingestion (`lopdf` + FTS5 + 256-dim vectors), USB packager, `CHECKSUMS.sha256` generator & verifier |
+| **Workspace Test Suite** | **`80 / 80` passing** (`0` failed, `0` ignored) | `hw-probe` (7), `launcher` (39), `rag-engine` (12), `tier-selector` (12), `usb-builder` (10) on Windows x86_64 |
 | **Production Safety Audit** | **`0` `.unwrap()` / `.expect()` / `panic!()`** | Verified across non-test code in all 5 workspace crates; `clippy --all-targets -- -D warnings` clean |
 
 <details>
-<summary>Historical Empirical Benchmarks (<code>v0.1.0</code> – <code>v1.3.0</code> on Windows x86_64 host)</summary>
+<summary>Historical Empirical Benchmarks (<code>v0.1.0</code> – <code>v1.4.1</code> on Windows x86_64 host)</summary>
 
 Measured on Windows x86_64 (`rustc 1.99.1`, **AMD Ryzen 5 5600G** `6C/12T` `AVX2` + **AMD Radeon Graphics**, **16,174 MB RAM**, **NVIDIA GeForce GTX 1650 `4,096 MB` VRAM**):
 
 | Version | Release Binaries (`launcher` / `usb-builder`) | Cold Start to HTTP 200 | Idle RAM (`Private` / `Working Set`) | `GET /api/search` Latency |
 | :---: | :---: | :---: | :---: | :---: |
+| `v1.4.1` | `5.72 MiB` / `3.10 MiB` | `1,196 ms` | `7.81 MiB` / `21.27 MiB` | `1.14 ms` |
 | `v1.3.0` | `5.59 MiB` / `3.06 MiB` | `1,196 ms` *(SQLite RO + DXGI + `nvidia-smi`)* | `7.81 MiB` / `21.27 MiB` *(with DB)* | `1.14 ms` *(3-run average)* |
 | `v1.2.0` | `5.42 MiB` / `3.04 MiB` | `1,196 ms` | `7.81 MiB` / `21.27 MiB` | `1.14 ms` |
 | `v1.1.0` | `4.63 MiB` / `2.98 MiB` | `1,196 ms` | `7.81 MiB` / `21.27 MiB` | `1.14 ms` |
@@ -40,19 +41,22 @@ Measured on Windows x86_64 (`rustc 1.99.1`, **AMD Ryzen 5 5600G** `6C/12T` `AVX2
 
 ---
 
-## Key Capabilities (`v1.0.0` → `v1.4.1`)
+## Key Capabilities (`v1.0.0` → `v1.5.0`)
 
 - **Hardware Auto-Probe & Anti-OOM Tiering ([`core/hw-probe`](core/hw-probe), [`core/tier-selector`](core/tier-selector)):**
   Detects RAM, physical/logical CPU cores, AVX2/AVX-512 flags, Vulkan availability, NVIDIA GPUs (`nvidia-smi`), and AMD/Intel GPUs natively via Win32 `DXGI` on Windows and `/sys/class/drm` (`sysfs`) on Linux. Selects compute backend (`cuda`, `vulkan`, `cpu-avx2`, `cpu-generic`, `bitnet`), thread count (`-t`), safe GPU layer offload (`-ngl`), and context size (`-c`) to prevent out-of-memory crashes, marking models as `Optimal`, `Partial`, or `Incompatible`.
-- **Multi-Engine & OpenAI-Compatible Local API ([`packages/launcher`](packages/launcher)):**
-  Supports per-model engine routing (`llama-cpp` and `strata`) via `models/catalog.toml`, resolves portable binaries under `engines/<engine>/` with full backwards compatibility for `engines/<backend>/llama-server[.exe]`, exposes engine badges and binary availability in `GET /api/models`, and supports live model hot-swap (`POST /api/engine/switch`). Exposes `GET /v1/models` and transparent `POST /v1/chat/completions` (JSON and `"stream": true` SSE) bound to `127.0.0.1:8081`, serialized by a `tokio::sync::Semaphore`, using a dedicated streaming client (`15 s` connect timeout, no `120 s` total body cutoff), and returning `503` when no engine is active.
-- **Hybrid Offline RAG (`SCHEMA_VERSION = 2`) ([`core/rag-engine`](core/rag-engine)):**
-  Indexes `.pdf` (page-by-page via `lopdf`), `.md`, and `.txt` manuals into a single `knowledge.sqlite` file using statically linked SQLite (`bundled`) with `FTS5` (`BM25` + Spanish diacritic folding) and deterministic 256-dimension L2-normalized local embeddings fused via Reciprocal Rank Fusion (`RRF`). Opened via `SQLITE_OPEN_READ_ONLY` (backwards-compatible with `v1` schemas), serving clickable source citations (`[File.pdf - pág. X]`) that open the exact PDF page via `GET /api/docs/{*path}#page=X`, and powering instant zero-AI search (`GET /api/search?mode=hybrid|fts`) even without GPU or `.gguf` assets.
+- **Multi-Engine, OpenAI-Compatible Local API & IDE Connect Panel ([`packages/launcher`](packages/launcher)):**
+  Supports per-model engine routing (`llama-cpp` and `strata`) via `models/catalog.toml`, resolves portable binaries under `engines/<engine>/` with full backwards compatibility for `engines/<backend>/llama-server[.exe]`, exposes engine badges and binary availability in `GET /api/models`, and supports live model hot-swap (`POST /api/models/switch`). Exposes `GET /v1/models` and transparent `POST /v1/chat/completions` (JSON and `"stream": true` SSE) bound to `127.0.0.1:8081`, serialized by a `tokio::sync::Semaphore`, paired with a 1-click **Connect Agents & IDEs** panel (Cline, Continue, OpenCode, `curl`) and a read-only **Local Benchmark** (`POST /api/benchmark` measuring sequential USB MB/s and hybrid RAG latency in ms).
+- **Hybrid Offline RAG (`SCHEMA_VERSION = 2`) + Ephemeral RAM Session RAG ([`core/rag-engine`](core/rag-engine)):**
+  Indexes `.pdf` (page-by-page via `lopdf`), `.md`, and `.txt` manuals into `knowledge.sqlite` using statically linked SQLite (`bundled`) with `FTS5` (`BM25` + Spanish diacritic folding) and deterministic 256-dimension L2-normalized local embeddings fused via Reciprocal Rank Fusion (`RRF`). Opened via `SQLITE_OPEN_READ_ONLY`, and seamlessly merged at query time with an **ephemeral `:memory:` SQLite index** (`POST /api/session/upload` & Drag & Drop up to `25 MiB` per file, `0` USB writes) marking session sources as `[Sesión] [File.pdf - pág. X]`.
+- **Single-File Offline Maps (`.pmtiles` HTTP `Range` + Pure-JS Viewer):**
+  Auto-discovers `<usb>/maps/*.pmtiles` (`GET /api/maps`) and streams byte ranges directly from read-only media in `64 KiB` chunks (`GET` / `HEAD /api/maps/{*filename}`, RFC 9110 `Accept-Ranges: bytes`, `206 Partial Content`, `416 Range Not Satisfiable`) without loading full archives into RAM. Includes a zero-dependency **PMTiles v3** reader & interactive pan/zoom `<canvas>` viewer (`DecompressionStream('gzip')`, Hilbert curve tile indexing, raster `PNG`/`JPEG`/`WebP`/`AVIF` rendering, and `MVT` vector grid/coverage inspector).
 - **Multimodal Vision & Tactical Personas:**
-  Validates optional `mmproj = "<file.gguf>"` projectors strictly inside `models/` (degrading cleanly to text-only with a warning if missing, and filtering `mmproj-*.gguf` out of LLM listings). Accepts `image_data_url` (`data:image/`, up to `5 MiB`) on `/api/chat` and `/api/chat/stream` formatted as OpenAI multimodal user turns, paired with a 100 % client-side **Attach image** control (`FileReader.readAsDataURL`) in the embedded web UI ([`packages/launcher/assets/index.html`](packages/launcher/assets/index.html)). Includes 4 offline prompt profiles: `Supervivencia RAG` (`strict_rag`), `Técnico / Código` (`code_engineer`), `Médico de campo` (`field_medical`), and `Libre Abliterado` (`free_technical`).
+  Validates optional `mmproj = "<file.gguf>"` projectors strictly inside `models/` (degrading cleanly to text-only with a warning if missing, and filtering `mmproj-*.gguf` out of LLM listings). Accepts `image_data_url` (`data:image/`, up to `5 MiB`) on `/api/chat` and `/api/chat/stream` formatted as OpenAI multimodal user turns, paired with a 100 % client-side **Attach image** control (`FileReader.readAsDataURL`) in the embedded web UI ([`packages/launcher/assets/index.html`](packages/launcher/assets/index.html)). Includes 4 offline prompt profiles: `Documental (RAG)` (`strict_rag`), `Técnico y Código` (`code_engineer`), `Consulta Médica` (`field_medical`), and `Asistente Libre` (`free_technical`).
 - **Air-Gapped LAN Server & QR Pairing:**
   Opt-in `--lan` binds the web console to `0.0.0.0:<port>` while keeping inference backends strictly isolated on `127.0.0.1:8081`. Generates a uniform 6-digit PIN via `getrandom` (or `--pin`, with `--no-auth` opt-out), enforces constant-time session cookies via `lan_pin_auth_middleware` for non-loopback peers, renders an offline SVG QR code (`qrcode`), and queues concurrent LAN inference requests via `Semaphore` with SSE queue-position events.
-- **Optional Isolated Plugins ([`packages/usb-builder`](packages/usb-builder)):**
+- **Curated USB Presets & Optional Isolated Plugins ([`packages/usb-builder`](packages/usb-builder)):**
+  - **Curated Workspace Presets (`usb-builder init`):** Scaffolds clean offline staging trees (`docs/`, `models/`, `engines/`, `maps/`, `zim/`), preconfigured `manifest.toml` + `models/catalog.toml`, and `README_USB.txt` for `dev`, `survival`, and `medical` profiles with `0 %` network downloads.
   - **Kiwix (`.zim`):** Auto-discovers `plugins/kiwix/kiwix-serve[.exe]` and `biblioteca/zim/*.zim`, supervises `kiwix-serve` on `127.0.0.1:8082`, and proxies `/api/kiwix/{*path}` behind LAN PIN auth.
   - **Tor Portable (`plugins/tor/`, opt-in isolated):** Packaged only when configured (`tor_dir` / `tor_bin` + `tor_sha256`) with separate launcher scripts (`INICIAR_TOR_PORTABLE_WINDOWS.bat` / `iniciar_tor_portable_linux.sh`) that explicitly warn network connectivity is required and operates completely outside `ark-ai`'s offline core.
   - **Android Sideloading (`apps/android/`):** Copies offline `.apk` packages (e.g. `PrivateLM.apk`) into `apps/android/` and records/verifies their digests in `CHECKSUMS.sha256`.
@@ -75,6 +79,7 @@ Measured on Windows x86_64 (`rustc 1.99.1`, **AMD Ryzen 5 5600G** `6C/12T` `AVX2
 │   └── knowledge.sqlite                  # SQLite FTS5 + 256-dim vector index (SCHEMA_VERSION = 2, v1 RO compatible)
 ├── biblioteca/                           # Raw source manuals (.pdf, .md, .txt) + optional .zim archives
 │   └── zim/                              # (Optional) *.zim encyclopedias served via /api/kiwix/
+├── maps/                                 # (Optional) Single-file *.pmtiles v3 offline maps served via HTTP Range
 ├── apps/
 │   └── android/                          # (Optional) Offline APKs for sideloading (e.g. PrivateLM.apk)
 ├── plugins/
@@ -139,6 +144,10 @@ cargo run --release -p launcher -- --no-browser --port 8089
 ### Build & Verify a Portable USB Bundle (`usb-builder`)
 
 ```bash
+# 0. List curated offline USB presets (`dev`, `survival`, `medical`) and initialize a clean staging directory
+cargo run --release -p usb-builder -- init --list-presets
+cargo run --release -p usb-builder -- init --preset survival --out ./staging-survival
+
 # 1. Index raw manuals (.pdf, .md, .txt) into hybrid SQLite (SCHEMA_VERSION = 2)
 cargo run --release -p usb-builder -- index \
   --biblioteca ./biblioteca \

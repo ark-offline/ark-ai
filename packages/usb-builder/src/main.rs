@@ -4,16 +4,31 @@ mod checksum;
 mod cli;
 mod manifest;
 mod packager;
+mod presets;
 
 use anyhow::Result;
 
 use crate::cli::{CliCommand, parse_cli_args};
 use crate::packager::{run_index, run_pack, run_verify};
+use crate::presets::{format_presets_listing, run_init_preset};
 
 fn main() -> Result<()> {
     let command = parse_cli_args(std::env::args().skip(1))?;
 
     match command {
+        CliCommand::InitListPresets => {
+            print!("{}", format_presets_listing());
+        }
+        CliCommand::Init { preset, out } => {
+            let report = run_init_preset(preset, &out)?;
+            println!(
+                "ark-ai init completado -> preset={} | out={} | manifest={} | readme={}",
+                report.preset.slug(),
+                report.out_dir.display(),
+                report.manifest_path.display(),
+                report.readme_path.display()
+            );
+        }
         CliCommand::Index { biblioteca, db } => {
             let report = run_index(&biblioteca, &db)?;
             println!(
@@ -59,11 +74,13 @@ mod tests {
     use rag_engine::KnowledgeBase;
 
     use crate::checksum::compute_file_sha256;
+    use crate::manifest::PackManifest;
     use crate::packager::{
         CHECKSUMS_FILENAME, LINUX_LAN_SH_FILENAME, LINUX_SH_FILENAME, LINUX_TOR_SH_FILENAME,
         WINDOWS_BAT_FILENAME, WINDOWS_LAN_BAT_FILENAME, WINDOWS_TOR_BAT_FILENAME, run_index,
         run_pack, run_verify,
     };
+    use crate::presets::{UsbPreset, format_presets_listing, run_init_preset};
 
     struct TempUsbTestDir {
         path: PathBuf,
@@ -514,5 +531,94 @@ sha256 = "{extra_map_sha}"
         fs::write(&packed_map, map_bytes).unwrap();
         let err = run_verify(&usb_out).expect_err("verify debe fallar si se altera el .pmtiles");
         assert!(format!("{err:#}").contains("maps/cuyo.pmtiles"));
+    }
+
+    #[test]
+    fn init_preset_creates_clean_structure_valid_manifest_and_rejects_invalid_preset() {
+        // 1) Rechazo de preset inválido y listado completo de los 3 presets
+        assert!(UsbPreset::parse("unknown_profile").is_err());
+        assert!(UsbPreset::parse("").is_err());
+
+        let listing = format_presets_listing();
+        assert!(listing.contains("Preset: dev"));
+        assert!(listing.contains("Preset: survival"));
+        assert!(listing.contains("Preset: medical"));
+
+        let tmp = TempUsbTestDir::new("v150_init_presets");
+
+        // 2) Probar creación de estructura y validez de manifest.toml + catalog.toml para cada preset
+        for preset in UsbPreset::ALL {
+            let preset_dir = tmp.path.join(format!("staging_{}", preset.slug()));
+            let report = run_init_preset(preset, &preset_dir).unwrap();
+            assert_eq!(report.preset, preset);
+
+            for required_dir in ["docs", "models", "engines", "maps", "zim"] {
+                assert!(
+                    preset_dir.join(required_dir).is_dir(),
+                    "debe crear `{required_dir}/` para `{}`",
+                    preset.slug()
+                );
+            }
+
+            assert!(report.manifest_path.is_file());
+            assert!(report.catalog_path.is_file());
+            assert!(report.readme_path.is_file());
+
+            // El manifest.toml generado debe parsear limpiamente con PackManifest::load_from_file
+            let parsed_manifest = PackManifest::load_from_file(&report.manifest_path).unwrap();
+            assert_eq!(parsed_manifest.biblioteca_dir, preset_dir.join("docs"));
+            assert_eq!(parsed_manifest.maps_dir, Some(preset_dir.join("maps")));
+            assert_eq!(parsed_manifest.zim_dir, Some(preset_dir.join("zim")));
+            assert_eq!(
+                parsed_manifest.catalog_path,
+                Some(preset_dir.join("models").join("catalog.toml"))
+            );
+
+            let readme_raw = fs::read_to_string(&report.readme_path).unwrap();
+            assert!(readme_raw.contains("0 % de conexiones externas"));
+            assert!(readme_raw.contains(".pmtiles"));
+            assert!(readme_raw.contains(".zim"));
+        }
+
+        // 3) No debe sobrescribir un directorio que ya tiene manifest.toml
+        let dup_err = run_init_preset(UsbPreset::Dev, &tmp.path.join("staging_dev"));
+        assert!(dup_err.is_err());
+
+        // 4) Flujo end-to-end: init -> depositar launcher + manual + mapa + zim -> pack -> verify
+        let survival_staging = tmp.path.join("staging_survival");
+        let launcher_name = if cfg!(target_os = "windows") {
+            "launcher.exe"
+        } else {
+            "launcher"
+        };
+        fs::write(survival_staging.join(launcher_name), b"PORTABLE_LAUNCHER").unwrap();
+        fs::write(
+            survival_staging.join("docs").join("agua.md"),
+            "Filtrado y hervor de agua en montaña.",
+        )
+        .unwrap();
+        fs::write(
+            survival_staging.join("maps").join("region.pmtiles"),
+            b"PMTiles\x03_REGION",
+        )
+        .unwrap();
+        fs::write(
+            survival_staging.join("zim").join("wikibooks.zim"),
+            b"ZIM_PAYLOAD",
+        )
+        .unwrap();
+
+        let packed_usb = tmp.path.join("packed_from_init");
+        let pack_rep = run_pack(&survival_staging.join("manifest.toml"), &packed_usb).unwrap();
+        assert_eq!(pack_rep.ingest_report.ingested, 1);
+        assert!(packed_usb.join("maps").join("region.pmtiles").is_file());
+        assert!(
+            packed_usb
+                .join("biblioteca")
+                .join("zim")
+                .join("wikibooks.zim")
+                .is_file()
+        );
+        assert!(run_verify(&packed_usb).is_ok());
     }
 }

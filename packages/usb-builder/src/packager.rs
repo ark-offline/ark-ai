@@ -175,6 +175,15 @@ pub fn run_pack(manifest_path: &Path, out_dir: &Path) -> Result<PackReport> {
         );
     }
 
+    if let Some(ref zim_src_dir) = manifest.zim_dir
+        && !zim_src_dir.is_dir()
+    {
+        bail!(
+            "El directorio opcional zim_dir `{}` no existe o no es un directorio",
+            zim_src_dir.display()
+        );
+    }
+
     for map_asset in &manifest.maps {
         if !map_asset.path.is_file() {
             bail!(
@@ -443,12 +452,21 @@ pub fn run_pack(manifest_path: &Path, out_dir: &Path) -> Result<PackReport> {
         }
     }
 
-    // 6. Copiar recursivamente biblioteca/
+    // 6. Copiar recursivamente biblioteca/ (y zim_dir opcional hacia biblioteca/zim/)
     copy_directory_recursive(
         &manifest.biblioteca_dir,
         &biblioteca_dest,
         &mut tracked_files,
     )?;
+
+    if let Some(ref zim_src_dir) = manifest.zim_dir {
+        let zim_dest_dir = biblioteca_dest.join("zim");
+        let mut copied_zims = Vec::new();
+        copy_directory_recursive(zim_src_dir, &zim_dest_dir, &mut copied_zims)?;
+        for item in copied_zims {
+            push_unique_tracked(&mut tracked_files, item);
+        }
+    }
 
     // 7. Construir <dest_dir>/rag/knowledge.sqlite desde <dest_dir>/biblioteca
     let db_dest = rag_root.join("knowledge.sqlite");

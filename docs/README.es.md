@@ -1,14 +1,14 @@
 <img src="assets/logo.svg" alt="Ark" width="64" />
 
-# `ark-ai` (`v1.4.1`)
+# `ark-ai` (`v1.5.0`)
 
-> **Kit portable de IA y conocimiento de supervivencia 100 % offline en Rust, con arquitectura Multi-Engine (`llama-cpp` + `strata`), API local OpenAI-compatible (`/v1/chat/completions`), visión multimodal (`mmproj`), personas tácticas offline, autodetección nativa de GPUs NVIDIA/AMD/Intel, búsqueda híbrida (`FTS5` + vectorial local), Kiwix (`.zim`), Modo Servidor LAN con QR offline y 0 % dependencias de red en runtime.**
+> **Kit portable de IA y conocimiento crítico 100 % offline en Rust, con RAG efímero en RAM (`:memory:`), mapas offline en archivo único (`.pmtiles` v3), arquitectura Multi-Engine (`llama-cpp` + `strata`), API local OpenAI-compatible (`/v1/chat/completions`), visión multimodal (`mmproj`), personas tácticas offline, autodetección nativa de GPUs NVIDIA/AMD/Intel, búsqueda híbrida (`FTS5` + vectorial local), Kiwix (`.zim`), Modo Servidor LAN con QR offline y 0 % dependencias de red en runtime.**
 
 **[English](../README.md)** | **Español**
 
 [![CI](https://github.com/ark-offline/ark-ai/actions/workflows/ci.yml/badge.svg)](../.github/workflows/ci.yml)
 [![Release](https://github.com/ark-offline/ark-ai/actions/workflows/release.yml/badge.svg)](../.github/workflows/release.yml)
-[![Version: 1.4.1](https://img.shields.io/badge/version-1.4.1-success.svg)](../CHANGELOG.md)
+[![Version: 1.5.0](https://img.shields.io/badge/version-1.5.0-success.svg)](../CHANGELOG.md)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](../LICENSE)
 
 ---
@@ -32,6 +32,11 @@ Cuando cae la infraestructura eléctrica o de telecomunicaciones, las soluciones
   - **Visión Multimodal (`mmproj`) y Adjunto de Imágenes:** Valida proyectores `mmproj = "<archivo.gguf>"` dentro de `models/` (degradando con aviso a solo texto si falta), acepta `image_data_url` (`data:image/`, máx. ~5 MiB) en `/api/chat` y `/api/chat/stream` y ofrece botón **Adjuntar imagen** 100 % client-side (`FileReader.readAsDataURL`) en la UI embebida.
   - **Selector de 4 Personas Tácticas Offline:** `Supervivencia RAG` (`strict_rag`), `Técnico / Código` (`code_engineer`), `Médico de campo` (`field_medical`, con citas estrictas y límites diagnósticos) y `Libre Abliterado` (`free_technical`).
   - **Catálogo Maestro y Plugins Aislados (`usb-builder`):** Plantilla [`catalog.master.toml`](./catalog.master.toml) organizada por tier/tamaño de USB (16–128 GB), más empaquetado opcional verificado por `SHA-256` para `engines/strata/`, `apps/android/` (sideloading offline como `PrivateLM.apk`) y `plugins/tor/` (opt-in aislado con scripts separados que advierten requerir conexión a red fuera del núcleo offline de `ark-ai`).
+- **RAG Efímero en RAM, Mapas Offline `.pmtiles`, Panel de Agentes Locales y Presets USB (`v1.5.0`):**
+  - **RAG Efímero en RAM (*Drag & Drop* en Sesión):** Índice SQLite `:memory:` por sesión (`POST /api/session/upload` y `DELETE /api/session/docs` para `.pdf`, `.md` y `.txt` hasta `25 MiB` por archivo con `0` escrituras en el USB) que se fusiona vía RRF con la biblioteca permanente del USB identificando fuentes como `[Sesión] [Archivo.pdf - pág. X]`.
+  - **Panel de Agentes / IDEs y Benchmark Offline:** Panel integrado con URL base `/v1` y configuraciones listas para copiar en 1 clic hacia **Cline**, **Continue**, **OpenCode** y `curl`, junto a `POST /api/benchmark` (velocidad de lectura secuencial del medio USB en `MB/s` + latencia híbrida RAG en `ms`, 100 % solo lectura).
+  - **Mapas Offline en Archivo Único (`.pmtiles`):** Servidor HTTP `Range` conforme a RFC 9110 (`GET` / `HEAD /api/maps/{*filename}`, `206 Partial Content`, `416 Range Not Satisfiable`, streaming en bloques de `64 KiB` sin cargar archivos grandes en RAM) y visor **PMTiles v3** en JS puro (`0 %` CDNs, *pan/zoom* en `<canvas>` para teselas raster `PNG`/`JPEG`/`WebP`/`AVIF` e inspector de grilla/cobertura Hilbert para vector `MVT`).
+  - **Presets Curados (`usb-builder init`):** Subcomando `usb-builder init --preset <dev|survival|medical> --out <dir>` y `--list-presets` que estructura las carpetas limpias (`docs/`, `models/`, `engines/`, `maps/`, `zim/`) junto a `manifest.toml`, `models/catalog.toml` y `README_USB.txt` sin descargas ni conexiones a red.
 - **Compatible con Medios en Solo Lectura (Write-Protected USB/SD):** `launcher` y `usb-builder verify` abren `knowledge.sqlite` mediante `SQLITE_OPEN_READ_ONLY`, manteniendo retrocompatibilidad estricta con bases `SCHEMA_VERSION = 1` (FTS5 puro) y `SCHEMA_VERSION = 2` (Híbrido).
 - **Degradación Elegante Real (Con o Sin IA):**
   - **Búsqueda Instantánea (Sin IA):** Búsqueda léxica **SQLite FTS5** tolerante a tildes en español (`~1.14 ms` de latencia) que funciona siempre que exista `knowledge.sqlite`, incluso sin GPU ni modelo `.gguf`.
@@ -69,7 +74,7 @@ El flujo oficial de GitHub Releases ([`.github/workflows/release.yml`](../.githu
 
 ---
 
-## Inicio Rápido (`v1.4.1`)
+## Inicio Rápido (`v1.5.0`)
 
 ### Ejecutar el `launcher` desde código fuente
 
@@ -91,12 +96,16 @@ cargo run --release -p launcher -- --no-browser --port 8089
 `usb-builder` automatiza la indexación documental, el copiado estructurado de motores (`llama-server`, `strata`), modelos, `catalog.toml`, plugins aislados y APKs Android offline, la creación de scripts plug-and-play y la verificación criptográfica `SHA-256`. Podés partir de las plantillas comentadas en [`manifest.example.toml`](./manifest.example.toml), [`catalog.example.toml`](./catalog.example.toml) y [`catalog.master.toml`](./catalog.master.toml):
 
 ```bash
+# 0. Listar perfiles curados (`dev`, `survival`, `medical`) e inicializar la estructura limpia del kit
+cargo run --release -p usb-builder -- init --list-presets
+cargo run --release -p usb-builder -- init --preset survival --out ./staging-survival
+
 # 1. Indexar únicamente una carpeta de manuales (.pdf, .md, .txt) hacia SQLite Híbrido (esquema v2: FTS5 + vectores 256d)
 cargo run --release -p usb-builder -- index \
   --biblioteca ./biblioteca \
   --db ./rag/knowledge.sqlite
 
-# 2. Ensamblar una distribución USB completa (incluyendo models/catalog.toml y validando SHA-256)
+# 2. Ensamblar una distribución USB completa (incluyendo models/catalog.toml, maps/ y validando SHA-256)
 cargo run --release -p usb-builder -- pack \
   --manifest docs/manifest.example.toml \
   --out ./dist/ark-ai-usb
@@ -110,7 +119,7 @@ cargo run --release -p usb-builder -- verify \
 
 ```text
 <directorio-usb>/
-├── launcher(.exe)                        # Orquestador portable + Multi-Engine + Visión + OpenAI API + LAN (~5.72 MiB)
+├── launcher(.exe)                        # Orquestador portable + RAG RAM + Mapas PMTiles + Multi-Engine + LAN (~6.74 MiB)
 ├── INICIAR_WINDOWS.bat                   # Arranque aislado 127.0.0.1 en Windows (%~dp0launcher.exe)
 ├── iniciar_linux.sh                      # Arranque aislado 127.0.0.1 en Linux (+x)
 ├── INICIAR_SERVIDOR_LAN_WINDOWS.bat      # Arranque Modo Servidor LAN + PIN + QR en Windows (--lan)
@@ -124,6 +133,7 @@ cargo run --release -p usb-builder -- verify \
 │   ├── salud/
 │   ├── energia/
 │   └── zim/                              # (Opcional) Archivos *.zim servidos vía Kiwix (/api/kiwix/)
+├── maps/                                 # (Opcional) Mapas offline *.pmtiles v3 servidos vía HTTP Range (/api/maps/)
 ├── apps/
 │   └── android/                          # (Opcional) APKs offline para sideloading (ej. PrivateLM.apk)
 ├── plugins/
@@ -165,19 +175,20 @@ ark-ai/
     ├── catalog.example.toml  # Plantilla básica de catálogo multi-modelo
     ├── catalog.master.toml   # Catálogo maestro Multi-Engine por tier/tamaño USB (16-128 GB)
     ├── manifest.example.toml # Plantilla declarativa para armar distribuciones USB
-    ├── ROADMAP.md            # Hitos v1.0.0 -> v1.4.1
+    ├── ROADMAP.md            # Hitos v1.0.0 -> v1.5.0
     └── IDEAS.md              # Decisiones arquitectónicas y tecnologías descartadas/aprobadas
 ```
 
 ---
 
-## Mediciones Reales (`v0.1.0` — `v1.4.1`)
+## Mediciones Reales (`v0.1.0` — `v1.5.0`)
 
-Mediciones empíricas obtenidas sobre Windows x86_64 (`rustc 1.99.1`, **AMD Ryzen 5 5600G** `6C/12T` `AVX2` + **AMD Radeon Graphics**, **16,174 MB RAM**, **NVIDIA GeForce GTX 1650 `4,096 MB` VRAM**; suite de tests del workspace: **`72 / 72` en verde**, incluyendo `launcher` con `34` tests):
+Mediciones empíricas obtenidas sobre Windows x86_64 (`rustc 1.99.1`, **AMD Ryzen 5 5600G** `6C/12T` `AVX2` + **AMD Radeon Graphics**, **16,174 MB RAM**, **NVIDIA GeForce GTX 1650 `4,096 MB` VRAM**; suite de tests del workspace: **`80 / 80` en verde** — `hw-probe` (7), `launcher` (39), `rag-engine` (12), `tier-selector` (12), `usb-builder` (10)):
 
 | Versión | Binarios Release (`launcher` / `usb-builder`) | Arranque `launcher` a HTTP 200 | RAM Idle `launcher` (Private / Working Set) | Latencia `GET /api/search` (FTS5) | Capacidades Clave |
 | :---: | :---: | :---: | :---: | :---: | :--- |
-| **`v1.4.1`** | **`5.72 MiB`** (`6.00 MB`) / **`3.10 MiB`** (`3.26 MB`) | *(pendiente medición en frío)* | *(pendiente medición en hardware)* | *(pendiente medición en hardware)* | UI modular minimalista, releases multiplataforma (`musl`, macOS, Win7/10/11), Multi-Engine (`llama-cpp` + `strata`), API `/v1/*` OpenAI, Visión `mmproj` y Personas |
+| **`v1.5.0`** | **`6.74 MiB`** (`7.07 MB`) / **`3.16 MiB`** (`3.32 MB`) | *(compatible RO / benchmark `/api/benchmark`)* | *(SQLite `:memory:` acotado + streaming `64 KiB`)* | `~1.14 ms` *(+ benchmark RRF en vivo)* | RAG efímero en RAM (`[Sesión]`), Mapas offline `.pmtiles` (HTTP `Range` + visor PMTiles v3), panel Agentes `/v1`, benchmark local y `usb-builder init --preset` |
+| `v1.4.1` | `5.72 MiB` (`6.00 MB`) / `3.10 MiB` (`3.26 MB`) | `1,196 ms` | `7.81 MiB` / `21.27 MiB` | `1.14 ms` | UI modular minimalista, releases multiplataforma (`musl`, macOS, Win7/10/11), Multi-Engine (`llama-cpp` + `strata`), API `/v1/*` OpenAI, Visión `mmproj` y Personas |
 | `v1.3.0` | `5.59 MiB` (`5.86 MB`) / `3.06 MiB` (`3.21 MB`) | **1,196 ms** *(con SQLite RO + DXGI + `nvidia-smi`)* | **7.81 MiB** / **21.27 MiB** *(con DB activa)* | **1.14 ms** *(promedio 3 corridas)* | GPUs AMD/Intel (DXGI/`sysfs`), Búsqueda Híbrida RRF (`SCHEMA_VERSION = 2`, retrocompatible `v1` RO) y Kiwix opcional |
 | `v1.2.0` | `5.42 MiB` (`5.69 MB`) / `3.04 MiB` (`3.19 MB`) | `1,196 ms` *(con SQLite RO + `nvidia-smi`)* | `7.81 MiB` / `21.27 MiB` *(con DB activa)* | `1.14 ms` *(promedio 3 corridas)* | Modo Servidor LAN (PIN + QR SVG + cola `Semaphore`), visor PDF `#page=X` y exportar `.md` |
 | `v1.1.0` | `4.63 MiB` (`4.85 MB`) / `2.98 MiB` (`3.13 MB`) | `1,196 ms` *(con SQLite RO + `nvidia-smi`)* | `7.81 MiB` / `21.27 MiB` *(con DB activa)* | `1.14 ms` *(promedio 3 corridas)* | Catálogo multi-modelo, hot-swap, streaming SSE y telemetría |

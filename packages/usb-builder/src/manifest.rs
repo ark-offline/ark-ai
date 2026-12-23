@@ -27,6 +27,8 @@ pub struct PackManifest {
     pub tor_sha256: Option<String>,
     /// Directorio opcional con archivos de mapas offline `.pmtiles` (`<dest_dir>/maps/`).
     pub maps_dir: Option<PathBuf>,
+    /// Directorio opcional con archivos `.zim` adicionales para copiar en `<dest_dir>/biblioteca/zim/`.
+    pub zim_dir: Option<PathBuf>,
     #[serde(default)]
     pub engines: Vec<EngineAsset>,
     #[serde(default)]
@@ -109,6 +111,9 @@ impl PackManifest {
         }
         if let Some(ref mdir) = parsed.maps_dir {
             parsed.maps_dir = Some(resolve_against(base_dir, mdir));
+        }
+        if let Some(ref zdir) = parsed.zim_dir {
+            parsed.zim_dir = Some(resolve_against(base_dir, zdir));
         }
 
         for engine in &mut parsed.engines {

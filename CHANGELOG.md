@@ -6,6 +6,16 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-23
+
+### Added
+- **RAG Efímero en RAM con Citas `[Sesión]` (`core/rag-engine` y `packages/launcher`):** Nueva ingesta en memoria (`KnowledgeBase::ingest_bytes` sobre SQLite `:memory:` con límites seguros de `25 MiB` por archivo y `100 MiB` totales en RAM, `0` escrituras en el USB), endpoints `POST /api/session/upload` (`.pdf`, `.md`, `.txt`), `GET / DELETE /api/session/docs` y `GET /api/session/docs/{filename}`, fusión RRF con el índice permanente del USB marcando citas `[Sesión] [Archivo.pdf - pág. X]` y soporte de *Drag & Drop* + chips de limpieza en el composer web.
+- **Panel de Conexión para Agentes / IDEs Locales y Benchmark Offline (`packages/launcher`):** Panel interactivo en la UI con URL base activa (`/v1`) y configuraciones listas para copiar en 1 clic para **Cline**, **Continue**, **OpenCode** y `curl` / SDK OpenAI compatible, junto al endpoint `POST /api/benchmark` que mide en modo solo lectura la velocidad secuencial del medio USB (`MB/s`) y la latencia promedio de consulta híbrida RRF (`ms`).
+- **Mapas Offline `.pmtiles` y Presets de `usb-builder init` (`packages/launcher` y `packages/usb-builder`):**
+  - Descubrimiento en solo lectura de `<base_dir>/maps/*.pmtiles` (`GET /api/maps`) y servidor HTTP `Range` conforme a RFC 9110 (`GET / HEAD /api/maps/{*filename}`, `Accept-Ranges: bytes`, `206 Partial Content`, `416 Range Not Satisfiable`, streaming acotado en bloques de `64 KiB`, bloqueo anti-*path traversal* y protección PIN en `--lan`).
+  - Visor interactivo **PMTiles v3** en JS puro (0 % CDNs / dependencias externas) con lectura de encabezado binario de `127` bytes, descompresión local `DecompressionStream('gzip')`, índice espacial en curva de Hilbert, *pan/zoom* en `<canvas>` para teselas raster (`PNG`/`JPEG`/`WebP`/`AVIF`) e inspector de cobertura/coordenadas para teselas vectoriales (`MVT`), más integración de `maps_dir` y `[[maps]]` en `CHECKSUMS.sha256`.
+  - Nuevo subcomando `usb-builder init --preset <dev|survival|medical> --out <dir>` (y `--list-presets`) que genera `0 %` tráfico de red creando la estructura limpia (`docs/`, `models/`, `engines/`, `maps/`, `zim/`), `manifest.toml`, `models/catalog.toml` y `README_USB.txt` curados por perfil.
+
 ## [1.4.0] - 2026-12-14
 
 ### Added
