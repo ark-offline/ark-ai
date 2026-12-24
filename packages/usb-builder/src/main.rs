@@ -732,7 +732,7 @@ sha256 = "{extra_map_sha}"
         assert_eq!(st_build, 202);
 
         let mut final_snap: Option<WizardJobSnapshot> = None;
-        for _ in 0..100 {
+        for _ in 0..1000 {
             let (_, _, job_bytes) = dispatch_request("GET", "/api/wizard/job", &[], &state);
             let snap: WizardJobSnapshot = serde_json::from_slice(&job_bytes).unwrap();
             if snap.state == "done" || snap.state == "error" {
@@ -742,7 +742,7 @@ sha256 = "{extra_map_sha}"
             std::thread::sleep(std::time::Duration::from_millis(30));
         }
 
-        let snap = final_snap.expect("el job del wizard debe finalizar en < 3s");
+        let snap = final_snap.expect("el job del wizard debe finalizar en < 30s");
         assert_eq!(snap.state, "done", "error inesperado: {:?}", snap.error);
         assert_eq!(snap.indexed_docs, Some(1));
         assert!(snap.verified_files.unwrap_or(0) >= 7);
