@@ -596,6 +596,19 @@ fn start_wizard_build_job(
     req: WizardBuildRequest,
     state: &WizardState,
 ) -> std::result::Result<WizardJobSnapshot, (u16, String)> {
+    start_build_job_with_notifier(req, Arc::clone(&state.job), || {})
+}
+
+/// Inicia el pipeline `init -> contenido -> pack -> verify` en segundo plano e invoca
+/// `on_update` en cada transición para repintar UIs nativas sin polling.
+pub fn start_build_job_with_notifier<F>(
+    req: WizardBuildRequest,
+    job_arc: Arc<Mutex<WizardJobSnapshot>>,
+    on_update: F,
+) -> std::result::Result<WizardJobSnapshot, (u16, String)>
+where
+    F: Fn() + Send + Sync + 'static,
+{
     let dest_trimmed = req.dest_dir.trim();
     if dest_trimmed.is_empty() {
         return Err((
@@ -619,8 +632,7 @@ fn start_wizard_build_job(
     }
 
     let snapshot = {
-        let mut guard = state
-            .job
+        let mut guard = job_arc
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if guard.state == "running" {
@@ -648,38 +660,52 @@ fn start_wizard_build_job(
         *guard = next.clone();
         next
     };
+    on_update();
 
-    let job_arc = Arc::clone(&state.job);
+    let notifier = Arc::new(on_update);
     thread::spawn(move || {
-        if let Err(err) = execute_build_pipeline(req, &job_arc) {
-            let mut guard = job_arc
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let err_text = format!("{err:#}");
-            let cur = guard.current_step.saturating_sub(1);
-            if let Some(step) = guard.steps.get_mut(cur) {
-                step.status = "error".to_string();
-                step.detail = err_text.clone();
+        let cb = Arc::clone(&notifier);
+        let notify_fn = move || cb();
+        if let Err(err) = execute_build_pipeline(req, &job_arc, &notify_fn) {
+            {
+                let mut guard = job_arc
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let err_text = format!("{err:#}");
+                let cur = guard.current_step.saturating_sub(1);
+                if let Some(step) = guard.steps.get_mut(cur) {
+                    step.status = "error".to_string();
+                    step.detail = err_text.clone();
+                }
+                guard.logs.push(format!("ERROR: {err_text}"));
+                guard.state = "error".to_string();
+                guard.error = Some(err_text);
             }
-            guard.logs.push(format!("ERROR: {err_text}"));
-            guard.state = "error".to_string();
-            guard.error = Some(err_text);
+            notifier();
         }
     });
 
     Ok(snapshot)
 }
 
-fn update_job<F: FnOnce(&mut WizardJobSnapshot)>(job_arc: &Arc<Mutex<WizardJobSnapshot>>, f: F) {
-    let mut guard = job_arc
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    f(&mut guard);
+fn update_job<F: FnOnce(&mut WizardJobSnapshot)>(
+    job_arc: &Arc<Mutex<WizardJobSnapshot>>,
+    on_update: &dyn Fn(),
+    f: F,
+) {
+    {
+        let mut guard = job_arc
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        f(&mut guard);
+    }
+    on_update();
 }
 
 fn execute_build_pipeline(
     req: WizardBuildRequest,
     job_arc: &Arc<Mutex<WizardJobSnapshot>>,
+    on_update: &dyn Fn(),
 ) -> Result<()> {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -705,7 +731,7 @@ fn execute_build_pipeline(
 
     if let Some(preset) = chosen_preset {
         let init_rep = run_init_preset(preset, &staging_dir)?;
-        update_job(job_arc, |j| {
+        update_job(job_arc, on_update, |j| {
             j.logs.push(format!(
                 "init OK -> perfil `{}` creado en staging temporal",
                 init_rep.preset.slug()
@@ -715,13 +741,13 @@ fn execute_build_pipeline(
         for sub in ["docs", "models", "engines", "maps", "zim"] {
             fs::create_dir_all(staging_dir.join(sub))?;
         }
-        update_job(job_arc, |j| {
+        update_job(job_arc, on_update, |j| {
             j.logs
                 .push("init OK -> estructura personalizada creada en staging temporal".to_string());
         });
     }
 
-    update_job(job_arc, |j| {
+    update_job(job_arc, on_update, |j| {
         if let Some(s) = j.steps.get_mut(0) {
             s.status = "done".to_string();
             s.detail = "Estructura creada".to_string();
@@ -772,7 +798,7 @@ fn execute_build_pipeline(
                 escape_toml_basic(model_name),
                 escape_toml_basic(model_name)
             ));
-            update_job(job_arc, |j| {
+            update_job(job_arc, on_update, |j| {
                 j.logs.push(format!("Modelo agregado: {model_name}"));
             });
         }
@@ -806,7 +832,7 @@ fn execute_build_pipeline(
                 escape_toml_basic(backend),
                 escape_toml_basic(engine_name)
             ));
-            update_job(job_arc, |j| {
+            update_job(job_arc, on_update, |j| {
                 j.logs
                     .push(format!("Motor agregado: {engine_name} ({backend})"));
             });
@@ -831,7 +857,7 @@ zim_dir = \"zim\"\n\
     let manifest_path = staging_dir.join("manifest.toml");
     fs::write(&manifest_path, manifest_toml.as_bytes())?;
 
-    update_job(job_arc, |j| {
+    update_job(job_arc, on_update, |j| {
         j.logs.push(format!(
             "Contenido preparado -> docs={docs_count}, maps={maps_count}, zim={zim_count}"
         ));
@@ -856,7 +882,7 @@ zim_dir = \"zim\"\n\
     })?;
     let pack_report = run_pack(&manifest_path, &out_dir)?;
 
-    update_job(job_arc, |j| {
+    update_job(job_arc, on_update, |j| {
         j.logs.push(format!(
             "pack OK -> {} documento(s) indexados, {} archivo(s) con SHA-256",
             pack_report.ingest_report.ingested, pack_report.checksummed_files
@@ -879,7 +905,7 @@ zim_dir = \"zim\"\n\
 
     // Paso 4: verify
     let verify_report = run_verify(&out_dir)?;
-    update_job(job_arc, |j| {
+    update_job(job_arc, on_update, |j| {
         j.logs.push(format!(
             "verify OK -> {} archivo(s) SHA-256 íntegros | SQLite OK",
             verify_report.verified_files

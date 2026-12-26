@@ -6,9 +6,15 @@ license.workspace = true
 authors.workspace = true
 description = "Empaquetador y verificador SHA-256 de distribuciones USB offline de ark-ai"
 
+[features]
+default = []
+native-gui = ["dep:eframe", "dep:rfd"]
+
 [dependencies]
 anyhow.workspace = true
+eframe = { version = "0.29", default-features = false, features = ["glow", "default_fonts"], optional = true }
 rag-engine = { path = "../../core/rag-engine" }
+rfd = { version = "0.15", optional = true }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"

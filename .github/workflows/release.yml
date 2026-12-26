@@ -23,20 +23,24 @@ jobs:
           - os: ubuntu-latest
             platform: linux-x86_64-musl
             target: x86_64-unknown-linux-musl
+            usb_builder_features: ""
           # macOS Apple Silicon (M1 / M2 / M3 / M4)
           - os: macos-15-intel
             platform: macos-aarch64
             target: aarch64-apple-darwin
             macos_deployment_target: "11.0"
+            usb_builder_features: "--features native-gui"
           # macOS Intel
           - os: macos-15-intel
             platform: macos-x86_64
             target: x86_64-apple-darwin
             macos_deployment_target: "10.15"
+            usb_builder_features: "--features native-gui"
           # Windows 10 / 11 (static CRT: zero VCRUNTIME140.dll / VC++ Redistributable required)
           - os: windows-latest
             platform: windows-x86_64
             target: x86_64-pc-windows-msvc
+            usb_builder_features: "--features native-gui"
 
     steps:
       - name: Checkout repository
@@ -65,7 +69,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo build --release --target "${{ matrix.target }}" -p launcher -p usb-builder
+          cargo build --release --target "${{ matrix.target }}" -p launcher
+          if [ -n "${{ matrix.usb_builder_features }}" ]; then
+            cargo build --release --target "${{ matrix.target }}" -p usb-builder ${{ matrix.usb_builder_features }}
+          else
+            cargo build --release --target "${{ matrix.target }}" -p usb-builder
+          fi
 
       - name: Verify static musl linkage (Linux)
         if: matrix.target == 'x86_64-unknown-linux-musl'
@@ -90,7 +99,8 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          cargo build --release --target "${{ matrix.target }}" -p launcher -p usb-builder
+          cargo build --release --target "${{ matrix.target }}" -p launcher
+          cargo build --release --target "${{ matrix.target }}" -p usb-builder --features native-gui
 
       - name: Package Unix archive (.tar.gz)
         if: runner.os != 'Windows'
@@ -157,7 +167,8 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          cargo +nightly build --release -Z build-std=std --target x86_64-win7-windows-msvc -p launcher -p usb-builder
+          cargo +nightly build --release -Z build-std=std --target x86_64-win7-windows-msvc -p launcher
+          cargo +nightly build --release -Z build-std=std --target x86_64-win7-windows-msvc -p usb-builder --features native-gui
 
       - name: Audit PE imports for Windows 7 SP1 compatibility
         shell: pwsh

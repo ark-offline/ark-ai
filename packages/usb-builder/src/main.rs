@@ -2,6 +2,7 @@
 
 mod checksum;
 mod cli;
+mod gui;
 mod manifest;
 mod packager;
 mod presets;
@@ -18,7 +19,27 @@ fn main() -> Result<()> {
     let command = parse_cli_args(std::env::args().skip(1))?;
 
     match command {
-        CliCommand::Ui { port, no_open } => {
+        CliCommand::Ui {
+            port,
+            no_open,
+            web,
+            no_args,
+        } => {
+            #[cfg(feature = "native-gui")]
+            {
+                if !web {
+                    #[cfg(target_os = "windows")]
+                    if no_args {
+                        detach_console_on_windows();
+                    }
+                    #[cfg(not(target_os = "windows"))]
+                    let _ = no_args;
+                    return gui::run_native_gui();
+                }
+            }
+            #[cfg(not(feature = "native-gui"))]
+            let _ = (web, no_args);
+
             run_wizard_server(port, no_open)?;
         }
         CliCommand::InitListPresets => {
@@ -68,6 +89,20 @@ fn main() -> Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(all(target_os = "windows", feature = "native-gui"))]
+fn detach_console_on_windows() {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn FreeConsole() -> i32;
+    }
+
+    // SAFETY: `FreeConsole` toma cero argumentos y únicamente desacopla la consola
+    // creada por Windows cuando el usuario abre `usb-builder.exe` con doble clic.
+    unsafe {
+        let _ = FreeConsole();
+    }
 }
 
 #[cfg(test)]

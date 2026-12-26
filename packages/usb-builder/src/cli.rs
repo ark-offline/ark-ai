@@ -11,7 +11,7 @@ pub const DEFAULT_WIZARD_PORT: u16 = 8090;
 pub const USAGE: &str = "\
 Uso:
   usb-builder                                         (abre el asistente visual local)
-  usb-builder ui     [--port <u16>] [--no-open]
+  usb-builder ui     [--web] [--port <u16>] [--no-open]
   usb-builder init   --list-presets
   usb-builder init   --preset <dev|survival|medical> --out <dir>
   usb-builder index  --biblioteca <dir> --db <knowledge.sqlite>
@@ -21,16 +21,32 @@ Uso:
 /// Subcomando seleccionado por el operador.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CliCommand {
-    Ui { port: u16, no_open: bool },
+    Ui {
+        port: u16,
+        no_open: bool,
+        web: bool,
+        no_args: bool,
+    },
     InitListPresets,
-    Init { preset: UsbPreset, out: PathBuf },
-    Index { biblioteca: PathBuf, db: PathBuf },
-    Pack { manifest: PathBuf, out: PathBuf },
-    Verify { dir: PathBuf },
+    Init {
+        preset: UsbPreset,
+        out: PathBuf,
+    },
+    Index {
+        biblioteca: PathBuf,
+        db: PathBuf,
+    },
+    Pack {
+        manifest: PathBuf,
+        out: PathBuf,
+    },
+    Verify {
+        dir: PathBuf,
+    },
 }
 
 /// Parsea los argumentos de línea de comandos (omitiendo `argv[0]`).
-/// Sin argumentos inicia el asistente visual local en `127.0.0.1:8090`.
+/// Sin argumentos inicia el asistente visual local (GUI nativa si está habilitada, o web en `127.0.0.1:8090`).
 pub fn parse_cli_args<I, S>(args: I) -> Result<CliCommand>
 where
     I: IntoIterator<Item = S>,
@@ -41,6 +57,8 @@ where
         return Ok(CliCommand::Ui {
             port: DEFAULT_WIZARD_PORT,
             no_open: false,
+            web: false,
+            no_args: true,
         });
     };
 
@@ -61,10 +79,13 @@ where
 {
     let mut port = DEFAULT_WIZARD_PORT;
     let mut no_open = false;
+    let mut web = false;
 
     while let Some(raw) = iter.next() {
         let arg = raw.as_ref();
-        if arg == "--no-open" || arg == "--no-browser" {
+        if arg == "--web" {
+            web = true;
+        } else if arg == "--no-open" || arg == "--no-browser" {
             no_open = true;
         } else if arg == "--port" {
             let val = iter
@@ -78,7 +99,12 @@ where
         }
     }
 
-    Ok(CliCommand::Ui { port, no_open })
+    Ok(CliCommand::Ui {
+        port,
+        no_open,
+        web,
+        no_args: false,
+    })
 }
 
 fn parse_port(raw: &str) -> Result<u16> {
@@ -290,6 +316,17 @@ mod tests {
             CliCommand::Ui {
                 port: DEFAULT_WIZARD_PORT,
                 no_open: false,
+                web: false,
+                no_args: true,
+            }
+        );
+        assert_eq!(
+            parse_cli_args(["ui"]).unwrap(),
+            CliCommand::Ui {
+                port: DEFAULT_WIZARD_PORT,
+                no_open: false,
+                web: false,
+                no_args: false,
             }
         );
         assert_eq!(
@@ -297,6 +334,17 @@ mod tests {
             CliCommand::Ui {
                 port: 9099,
                 no_open: true,
+                web: false,
+                no_args: false,
+            }
+        );
+        assert_eq!(
+            parse_cli_args(["ui", "--web", "--port", "9099", "--no-open"]).unwrap(),
+            CliCommand::Ui {
+                port: 9099,
+                no_open: true,
+                web: true,
+                no_args: false,
             }
         );
         assert!(parse_cli_args(["ui", "--port", "0"]).is_err());
