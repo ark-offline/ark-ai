@@ -16,11 +16,9 @@
 
 ## Screenshots
 
-| Native USB Builder (`egui` / `glow`) | Launcher Chat + Hybrid RAG |
-| :---: | :---: |
-| ![Ark USB Builder native desktop window](docs/assets/screenshots/wizard-native.png) | ![Ark Launcher chat with verified RAG citations](docs/assets/screenshots/launcher-chat-rag.png) |
-| **Offline Maps (`.pmtiles` v3)** | **Agents / API & Hardware Diagnostics** |
-| ![Ark offline PMTiles map viewer](docs/assets/screenshots/launcher-maps.png) | ![Ark local OpenAI API and hardware panel](docs/assets/screenshots/launcher-agents-hw.png) |
+| Native USB Builder (`egui` / `glow`) | Launcher Chat + Hybrid RAG | Agents / API & Hardware Diagnostics |
+| :---: | :---: | :---: |
+| ![Ark USB Builder native desktop window](docs/assets/screenshots/wizard-native.png) | ![Ark Launcher chat with verified RAG citations](docs/assets/screenshots/launcher-chat-rag.png) | ![Ark local OpenAI API and hardware panel](docs/assets/screenshots/launcher-agents-hw.png) |
 
 ---
 
