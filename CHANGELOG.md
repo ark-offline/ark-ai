@@ -6,6 +6,28 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
 
 ## [Unreleased]
 
+## [1.7.1] - 2026-12-27
+
+### Added
+- **Identidad Visual Unificada (`packages/launcher`):** Reemplazo del ícono anterior `"A"` en el estado vacío y `<link rel="icon">` / `GET /favicon.ico` por el isotipo geométrico del zorro de [`docs/assets/logo.svg`](docs/assets/logo.svg) embebido inline/percent-encoded (sin URLs `http://` o `https://` literales).
+- **Spectre Mode — Modo Incógnito / Rastros Cero (`packages/launcher`):**
+  - Toggle **Spectre Mode** en la barra superior con indicador visual activo y botón rápido **Purge / Clear**.
+  - Con Spectre Mode activo: 0 escrituras en `localStorage` ni `sessionStorage`; al desactivarlo, iniciar una nueva conversación o presionar **Purge / Clear**, purga al instante el DOM, el buffer de entrada, la imagen adjunta y el índice RAG efímero en RAM (`:memory:`).
+  - Listeners `beforeunload` / `pagehide` para limpiar estado en memoria y disparar `POST /api/session/clear` (`sendBeacon`) / `DELETE /api/session/docs`.
+  - Middleware HTTP estricto que aplica `Cache-Control: no-store, no-cache, must-revalidate` y `Pragma: no-cache` a todas las respuestas de `/api/chat`, `/api/chat/stream` y `/api/session/*`.
+- **Inglés (`en`) como Idioma Principal + Selector `EN / ES` en Vivo:**
+  - `packages/launcher`: interfaz completa en inglés por defecto (sidebar, tarjetas de inicio, placeholders, modales, Spectre Mode, Search, Maps y Agents/API) con selector `EN / ES` en la barra superior sin recargar la página (persistencia en `localStorage` desactivada en Spectre Mode).
+  - `packages/usb-builder`: inglés por defecto tanto en la ventana nativa `egui` ([`src/gui.rs`](packages/usb-builder/src/gui.rs)) como en el Web Wizard (`--web`), con selector `EN / ES` en el header superior.
+- **Acciones Modernas de Chat IA (`packages/launcher`):** Edición inline y reenvío de mensajes del usuario (truncando desde ese turno), regeneración de la última respuesta del asistente, botón **Stop** durante streaming SSE (`AbortController`), **Copy** por mensaje y **Copy code** en bloques Markdown con feedback `Copied`, y gestión de conversaciones en el sidebar fuera de Spectre Mode (renombrar inline, eliminar y exportar a `.md`).
+- **Ventana Nativa de Escritorio en `usb-builder` (`native-gui`):** Interfaz gráfica 100 % en Rust con `eframe 0.29` (backend `glow`/OpenGL, sin `wgpu`/DX12) y `rfd 0.15` (diálogos nativos + Drag & Drop), conservando el Web Wizard (`--web` y `linux-x86_64-musl` 100 % estático) y desacoplamiento limpio de consola en Windows (`FreeConsole`) solo al abrir con doble clic.
+
+### Fixed
+- **Glifos de flecha en `egui` (`packages/usb-builder/src/gui.rs`):** Reemplazo de `→` (U+2192) por ASCII `->` para evitar caracteres faltantes en la fuente por defecto de `egui`.
+
+### Measured (`v1.7.1` `--release` `+crt-static`, Windows x86_64)
+- `launcher.exe`: `6.89 MiB` (`7.23 MB`) | `usb-builder.exe` (`--features native-gui`): `7.83 MiB` (`8.21 MB`).
+- Suite de tests del workspace: `92 / 92` en verde (`hw-probe` 7, `launcher` 40, `rag-engine` 12, `tier-selector` 12, `usb-builder` 21).
+
 ## [1.6.0] - 2026-12-23
 
 ### Added

@@ -1,23 +1,33 @@
 <img src="assets/logo.svg" alt="Ark" width="64" />
 
-# `ark-ai` (`v1.6.0`)
+# `ark-ai` (`v1.7.1`)
 
-> **Kit portable de IA y conocimiento crítico 100 % offline en Rust con experiencia zero-CLI (doble clic): asistente visual local en `usb-builder`, auto-apertura de navegador e ícono nativo del zorro en Windows, RAG efímero en RAM (`:memory:`), mapas offline (`.pmtiles` v3), arquitectura Multi-Engine (`llama-cpp` + `strata`), API local OpenAI-compatible (`/v1/chat/completions`), visión multimodal (`mmproj`), autodetección GPU NVIDIA/AMD/Intel, búsqueda híbrida (`FTS5` + vectorial local), Kiwix (`.zim`), Modo Servidor LAN con QR offline y 0 % dependencias de red en runtime.**
+> **Kit portable de IA y conocimiento crítico 100 % offline en Rust con experiencia zero-CLI (doble clic): ventana nativa `egui`/`glow` en `usb-builder` (con fallback `--web`), identidad unificada del zorro, Spectre Mode (rastros cero en navegador + purga en RAM y cabeceras `no-store`), inglés por defecto + selector `EN / ES` en vivo, controles modernos de chat IA, RAG efímero en RAM (`:memory:`), mapas offline (`.pmtiles` v3), arquitectura Multi-Engine (`llama-cpp` + `strata`), API local OpenAI-compatible (`/v1/chat/completions`), visión multimodal (`mmproj`), autodetección GPU NVIDIA/AMD/Intel, búsqueda híbrida (`FTS5` + vectorial local), Kiwix (`.zim`), Modo Servidor LAN con QR offline y 0 % dependencias de red en runtime.**
 
 **[English](../README.md)** | **Español**
 
 [![CI](https://github.com/ark-offline/ark-ai/actions/workflows/ci.yml/badge.svg)](../.github/workflows/ci.yml)
 [![Release](https://github.com/ark-offline/ark-ai/actions/workflows/release.yml/badge.svg)](../.github/workflows/release.yml)
-[![Version: 1.6.0](https://img.shields.io/badge/version-1.6.0-success.svg)](../CHANGELOG.md)
+[![Version: 1.7.1](https://img.shields.io/badge/version-1.7.1-success.svg)](../CHANGELOG.md)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](../LICENSE)
 
 ---
 
-## Flujo Zero-CLI (Doble Clic — `v1.6.0`)
+## Screenshots
 
-- **Armar el USB (`usb-builder`):** Hacé doble clic en `usb-builder.exe` (o ejecutá `./usb-builder` / `usb-builder ui`) para abrir el asistente visual minimalista en `127.0.0.1:8090` con 4 pasos guiados (**Perfil** `dev`/`survival`/`medical`/`custom`, **Contenido** local, **Destino USB** con detección de unidades montadas y **Construir y Verificar** ejecutando `init` → `pack` → `verify` en segundo plano con progreso en vivo). Todos los subcomandos CLI existentes se mantienen intactos.
-- **Usar Ark (`launcher`):** Hacé doble clic en `launcher.exe` (o `./launcher`) para detectar hardware, iniciar servicios locales en `127.0.0.1` y abrir la consola web automáticamente en el navegador predeterminado. Usá `--no-open` (o `--no-browser`) para entornos headless.
-- **Ícono Nativo en Windows:** Tanto `launcher.exe` como `usb-builder.exe` incluyen el ícono multi-resolución del zorro [`assets/ark.ico`](./assets/ark.ico) embebido vía `build.rs` + `rc.exe` (compatible con Windows 7/10/11 y `+crt-static`).
+| Asistente USB nativo (`egui` / `glow`) | Launcher Chat + RAG Híbrido |
+| :---: | :---: |
+| ![Ventana nativa de Ark USB Builder](assets/screenshots/wizard-native.png) | ![Chat de Ark Launcher con citas RAG verificadas](assets/screenshots/launcher-chat-rag.png) |
+| **Mapas Offline (`.pmtiles` v3)** | **Agentes / API y Diagnóstico de Hardware** |
+| ![Visor de mapas offline PMTiles](assets/screenshots/launcher-maps.png) | ![Panel de API OpenAI local y hardware](assets/screenshots/launcher-agents-hw.png) |
+
+---
+
+## Flujo Zero-CLI (Doble Clic — `v1.7.1`)
+
+- **Armar el USB (`usb-builder`):** Hacé doble clic en `usb-builder.exe` (o ejecutá `./usb-builder` / `usb-builder ui`) para abrir la **ventana nativa en Rust** (`eframe`/`egui` con backend `glow` OpenGL + `rfd` para diálogos nativos y Drag & Drop) en Windows 7/10/11 y macOS, con selector `EN / ES` y 4 pasos (**Profile**, **Content**, **USB Target**, **Build**). Usá `usb-builder ui --web` (o el binario estático `linux-x86_64-musl`) para abrir el Web Wizard en `127.0.0.1:8090`. Todos los subcomandos CLI existentes se mantienen intactos.
+- **Usar Ark (`launcher`):** Hacé doble clic en `launcher.exe` (o `./launcher`) para detectar hardware, iniciar servicios locales en `127.0.0.1` y abrir la consola web automáticamente. Activá **Spectre Mode** en la barra superior para 0 escrituras en `localStorage`/`sessionStorage` y purga instantánea del RAG en RAM (`:memory:`). Usá `--no-open` (o `--no-browser`) para entornos headless.
+- **Identidad Unificada y Controles Modernos:** Isotipo del zorro unificado ([`assets/logo.svg`](./assets/logo.svg) + [`assets/ark.ico`](./assets/ark.ico)), inglés por defecto con selector `EN / ES` instantáneo, edición y reenvío de mensajes, regeneración, botón **Stop** (SSE `AbortController`), copia de mensajes/código y gestión de conversaciones (renombrar, eliminar y exportar `.md`).
 
 ---
 
@@ -189,13 +199,14 @@ ark-ai/
 
 ---
 
-## Mediciones Reales (`v0.1.0` — `v1.6.0`)
+## Mediciones Reales (`v0.1.0` — `v1.7.1`)
 
-Mediciones empíricas obtenidas sobre Windows x86_64 (`rustc 1.99.1`, **AMD Ryzen 5 5600G** `6C/12T` `AVX2` + **AMD Radeon Graphics**, **16,174 MB RAM**, **NVIDIA GeForce GTX 1650 `4,096 MB` VRAM**; suite de tests del workspace: **`83 / 83` en verde** — `hw-probe` (7), `launcher` (39), `rag-engine` (12), `tier-selector` (12), `usb-builder` (13)):
+Mediciones empíricas obtenidas sobre Windows x86_64 (**AMD Ryzen 5 5600G** `6C/12T` `AVX2` + **AMD Radeon Graphics**, **16,174 MB RAM**, **NVIDIA GeForce GTX 1650 `4,096 MB` VRAM**; suite de tests `v1.7.1` del workspace: **`92 / 92` en verde** — `hw-probe` (7), `launcher` (40), `rag-engine` (12), `tier-selector` (12), `usb-builder` (21)):
 
 | Versión | Binarios Release (`launcher` / `usb-builder`) | Arranque `launcher` a HTTP 200 | RAM Idle `launcher` (Private / Working Set) | Latencia `GET /api/search` (FTS5) | Capacidades Clave |
 | :---: | :---: | :---: | :---: | :---: | :--- |
-| **`v1.6.0`** | *(ícono nativo `.ico` + Web Wizard embebido)* | *(auto-open / `--no-open`)* | *(wizard `std::net` sin `tokio`)* | `~1.14 ms` | Experiencia zero-CLI doble clic: ícono del zorro en `.exe`, Web Wizard en 4 pasos (`usb-builder ui`) y auto-apertura de navegador |
+| **`v1.7.1`** | **`6.89 MiB` (`7.23 MB`) / `7.83 MiB` (`8.21 MB`)** *(`native-gui`)* | *(auto-open / `--no-open`)* | *(Spectre Mode + `no-store`)* | `~1.14 ms` | Logo zorro unificado, Spectre Mode, i18n `EN / ES`, acciones modernas de chat y ventana nativa `egui` (`glow` + `rfd`) en `usb-builder` |
+| `v1.6.0` | *(ícono nativo `.ico` + Web Wizard embebido)* | *(auto-open / `--no-open`)* | *(wizard `std::net` sin `tokio`)* | `~1.14 ms` | Experiencia zero-CLI doble clic: ícono del zorro en `.exe`, Web Wizard en 4 pasos (`usb-builder ui`) y auto-apertura de navegador |
 | `v1.5.0` | `6.74 MiB` (`7.07 MB`) / `3.16 MiB` (`3.32 MB`) | *(compatible RO / benchmark `/api/benchmark`)* | *(SQLite `:memory:` acotado + streaming `64 KiB`)* | `~1.14 ms` *(+ benchmark RRF en vivo)* | RAG efímero en RAM (`[Sesión]`), Mapas offline `.pmtiles` (HTTP `Range` + visor PMTiles v3), panel Agentes `/v1`, benchmark local y `usb-builder init --preset` |
 | `v1.4.1` | `5.72 MiB` (`6.00 MB`) / `3.10 MiB` (`3.26 MB`) | `1,196 ms` | `7.81 MiB` / `21.27 MiB` | `1.14 ms` | UI modular minimalista, releases multiplataforma (`musl`, macOS, Win7/10/11), Multi-Engine (`llama-cpp` + `strata`), API `/v1/*` OpenAI, Visión `mmproj` y Personas |
 | `v1.3.0` | `5.59 MiB` (`5.86 MB`) / `3.06 MiB` (`3.21 MB`) | **1,196 ms** *(con SQLite RO + DXGI + `nvidia-smi`)* | **7.81 MiB** / **21.27 MiB** *(con DB activa)* | **1.14 ms** *(promedio 3 corridas)* | GPUs AMD/Intel (DXGI/`sysfs`), Búsqueda Híbrida RRF (`SCHEMA_VERSION = 2`, retrocompatible `v1` RO) y Kiwix opcional |

@@ -1,57 +1,57 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <title>Ark · Estación de conocimiento e IA local</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f0f10'/%3E%3Cpath d='M16 7l8 18h-3.2l-1.8-4.2h-6L11.2 25H8L16 7zm0 5.4L13.9 18h4.2L16 12.4z' fill='%23f4f4f5'/%3E%3C/svg%3E">
+  <title>Ark · Offline AI &amp; Knowledge Vault</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='112' fill='%230f0f10'/%3E%3Cpath fill='%23f4f4f5' d='M86.3 107.9Q88 88 103.7 100.4L184.3 163.6Q200 176 220 176H292Q312 176 327.7 163.6L408.3 100.4Q424 88 425.7 107.9L438.3 252.1Q440 272 424.9 285.1L271.1 418.9Q256 432 240.9 418.9L87.1 285.1Q72 272 73.7 252.1Z'/%3E%3Cpath fill='%23a1a1aa' d='M82.6 281.2Q72 272 85.6 275.4L186.4 300.6Q200 304 205.6 316.8L250.4 419.2Q256 432 245.4 422.8Z'/%3E%3Cpath fill='%23a1a1aa' d='M429.4 281.2Q440 272 426.4 275.4L325.6 300.6Q312 304 306.4 316.8L261.6 419.2Q256 432 266.6 422.8Z'/%3E%3Cpath fill='%230f0f10' d='M153.9 241.4Q148 236 155.6 238.4L204.4 253.6Q212 256 207.6 262.7L200.4 273.3Q196 280 190.1 274.6Z'/%3E%3Cpath fill='%230f0f10' d='M358.1 241.4Q364 236 356.4 238.4L307.6 253.6Q300 256 304.4 262.7L311.6 273.3Q316 280 321.9 274.6Z'/%3E%3Ccircle cx='256' cy='400' r='22' fill='%230f0f10'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/assets/styles.css">
 </head>
 <body>
   <div id="app-shell" class="app-shell">
     <div id="sidebar-backdrop" class="sidebar-backdrop hidden" aria-hidden="true"></div>
 
-    <!-- Sidebar colapsable -->
-    <aside id="sidebar" class="sidebar" aria-label="Navegación e historial">
+    <!-- Collapsible sidebar -->
+    <aside id="sidebar" class="sidebar" aria-label="Navigation and history" data-i18n-aria="sidebar.aria">
       <div class="sidebar-header">
         <button id="new-chat-btn" class="new-chat-btn" type="button">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M12 5v14M5 12h14"/>
           </svg>
-          <span>Nueva conversación</span>
+          <span data-i18n="sidebar.newChat">New chat</span>
         </button>
       </div>
 
       <div class="sidebar-segment-wrap">
-        <div class="segmented-control" role="tablist" aria-label="Modo de trabajo">
-          <button id="seg-chat" class="segment-btn active" type="button" role="tab" aria-selected="true" data-view="chat">
-            Asistente IA
+        <div class="segmented-control" role="tablist" aria-label="Workspace mode" data-i18n-aria="sidebar.modeAria">
+          <button id="seg-chat" class="segment-btn active" type="button" role="tab" aria-selected="true" data-view="chat" data-i18n="nav.chat">
+            AI Assistant
           </button>
-          <button id="seg-search" class="segment-btn" type="button" role="tab" aria-selected="false" data-view="search">
-            Búsqueda
+          <button id="seg-search" class="segment-btn" type="button" role="tab" aria-selected="false" data-view="search" data-i18n="nav.search">
+            Search
           </button>
-          <button id="seg-maps" class="segment-btn" type="button" role="tab" aria-selected="false" data-view="maps">
-            Mapas
+          <button id="seg-maps" class="segment-btn" type="button" role="tab" aria-selected="false" data-view="maps" data-i18n="nav.maps">
+            Maps
           </button>
-          <button id="seg-kiwix" class="segment-btn hidden" type="button" role="tab" aria-selected="false" data-view="kiwix">
+          <button id="seg-kiwix" class="segment-btn hidden" type="button" role="tab" aria-selected="false" data-view="kiwix" data-i18n="nav.kiwix">
             Kiwix
           </button>
         </div>
       </div>
 
       <div class="sidebar-section-header">
-        <span>Recientes</span>
-        <button id="clear-history-btn" class="text-action-btn hidden" type="button" title="Borrar todo el historial local">Limpiar</button>
+        <span data-i18n="sidebar.recent">Recent</span>
+        <button id="clear-history-btn" class="text-action-btn hidden" type="button" title="Delete all local history" data-i18n="sidebar.clear" data-i18n-title="sidebar.clearTitle">Clear</button>
       </div>
 
-      <nav id="history-list" class="history-list" aria-label="Conversaciones recientes">
-        <div class="history-empty">Sin conversaciones guardadas</div>
+      <nav id="history-list" class="history-list" aria-label="Recent conversations" data-i18n-aria="sidebar.historyAria">
+        <div class="history-empty" data-i18n="sidebar.empty">No saved conversations</div>
       </nav>
 
       <div class="sidebar-footer">
-        <button id="hw-status-pill" class="hw-status-pill" type="button" title="Ver estado de hardware, telemetría y red local">
+        <button id="hw-status-pill" class="hw-status-pill" type="button" title="Inspect hardware, telemetry, and local network" data-i18n-title="sidebar.hwTitle">
           <span id="hw-status-dot" class="status-dot"></span>
-          <span id="hw-status-label" class="hw-status-label">Inspeccionando sistema...</span>
+          <span id="hw-status-label" class="hw-status-label" data-i18n="sidebar.probing">Probing system...</span>
           <svg class="chevron-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="m9 18 6-6-6-6"/>
           </svg>
@@ -59,104 +59,124 @@
       </div>
     </aside>
 
-    <!-- Área principal -->
+    <!-- Main area -->
     <div class="main-area">
       <header class="topbar">
         <div class="topbar-left">
-          <button id="sidebar-toggle-btn" class="icon-btn" type="button" aria-label="Alternar barra lateral" title="Mostrar u ocultar barra lateral">
+          <button id="sidebar-toggle-btn" class="icon-btn" type="button" aria-label="Toggle sidebar" title="Show or hide sidebar" data-i18n-aria="topbar.toggleSidebar" data-i18n-title="topbar.toggleSidebarTitle">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect x="3" y="3" width="18" height="18" rx="3"/>
               <path d="M9 3v18"/>
             </svg>
           </button>
 
-          <!-- Selector de modelo activo -->
+          <!-- Active model selector -->
           <div id="model-picker" class="model-picker">
             <button id="model-picker-btn" class="model-picker-btn" type="button" aria-haspopup="listbox" aria-expanded="false">
-              <span id="model-picker-name" class="model-picker-name">Seleccionando modelo...</span>
+              <span id="model-picker-name" class="model-picker-name" data-i18n="model.selecting">Selecting model...</span>
               <span id="model-picker-engine" class="mini-tag hidden">llama-cpp</span>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="m6 9 6 6 6-6"/>
               </svg>
             </button>
-            <div id="model-dropdown" class="model-dropdown hidden" role="listbox" aria-label="Modelos locales disponibles">
-              <div class="model-dropdown-empty">Cargando catálogo de modelos...</div>
+            <div id="model-dropdown" class="model-dropdown hidden" role="listbox" aria-label="Available local models" data-i18n-aria="model.dropdownAria">
+              <div class="model-dropdown-empty" data-i18n="model.loading">Loading model catalog...</div>
             </div>
           </div>
         </div>
 
         <div class="topbar-right">
-          <button id="open-agents-btn" class="topbar-btn" type="button" title="Conectar agentes locales e IDEs (API OpenAI compatible)">
+          <button id="spectre-toggle-btn" class="topbar-btn spectre-btn" type="button" aria-pressed="false" title="Zero-trace incognito session: no browser storage writes and immediate RAM purge" data-i18n-title="spectre.tooltip">
+            <span class="spectre-dot" aria-hidden="true"></span>
+            <span data-i18n="spectre.label">Spectre Mode</span>
+          </button>
+          <button id="spectre-purge-btn" class="topbar-btn spectre-purge-btn hidden" type="button" title="Immediately wipe chat, input buffer, and ephemeral RAM documents" data-i18n-title="spectre.purgeTitle">
+            <span data-i18n="spectre.purge">Purge / Clear</span>
+          </button>
+          <div id="lang-switch" class="lang-switch" role="group" aria-label="Language" data-i18n-aria="lang.aria">
+            <button id="lang-en-btn" class="lang-btn active" type="button" data-lang="en">EN</button>
+            <button id="lang-es-btn" class="lang-btn" type="button" data-lang="es">ES</button>
+          </div>
+          <button id="open-agents-btn" class="topbar-btn" type="button" title="Connect local agents and IDEs (OpenAI-compatible API)" data-i18n-title="topbar.agentsTitle">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polyline points="16 18 22 12 16 6"/>
               <polyline points="8 6 2 12 8 18"/>
             </svg>
-            <span>Agentes / API</span>
+            <span data-i18n="topbar.agents">Agents / API</span>
           </button>
-          <button id="export-md-btn" class="topbar-btn hidden" type="button" title="Exportar conversación actual a Markdown (.md)">
+          <button id="export-md-btn" class="topbar-btn hidden" type="button" title="Export current conversation to Markdown (.md)" data-i18n-title="topbar.exportTitle">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
               <polyline points="7 10 12 15 17 10"/>
               <line x1="12" y1="15" x2="12" y2="3"/>
             </svg>
-            <span>Exportar</span>
+            <span data-i18n="topbar.export">Export</span>
           </button>
-          <button id="lan-share-btn" class="topbar-btn hidden" type="button" title="Compartir acceso en red local mediante QR y PIN">
+          <button id="lan-share-btn" class="topbar-btn hidden" type="button" title="Share access on local network with QR code and PIN" data-i18n-title="topbar.lanTitle">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect x="3" y="3" width="7" height="7" rx="1"/>
               <rect x="14" y="3" width="7" height="7" rx="1"/>
               <rect x="3" y="14" width="7" height="7" rx="1"/>
               <path d="M14 14h3v3h-3zM17 17h4v4h-4zM14 20h2"/>
             </svg>
-            <span>Compartir LAN</span>
+            <span data-i18n="topbar.lan">Share LAN</span>
           </button>
         </div>
       </header>
 
-      <!-- Vista 1: Asistente IA -->
-      <section id="view-chat" class="view-pane active" aria-label="Asistente IA">
+      <!-- View 1: AI Assistant -->
+      <section id="view-chat" class="view-pane active" aria-label="AI Assistant" data-i18n-aria="nav.chat">
         <div id="chat-scroll" class="chat-scroll">
           <div class="chat-container">
             <div id="status-banner" class="status-banner hidden" role="status"></div>
+            <div id="spectre-banner" class="spectre-banner hidden" role="status">
+              <span data-i18n="spectre.banner">Spectre Mode active · zero browser storage writes · instant RAM purge on clear or close</span>
+            </div>
 
-            <!-- Estado inicial limpio -->
+            <!-- Clean empty state with unified fox logo -->
             <div id="welcome-state" class="welcome-state">
               <div class="welcome-brand">
                 <div class="welcome-mark" aria-hidden="true">
-                  <svg width="24" height="24" viewBox="0 0 32 32" fill="none">
-                    <path d="M16 5l10 22h-3.6l-2.2-5h-8.4L9.6 27H6L16 5zm0 6.2L13.3 18h5.4L16 11.2z" fill="currentColor"/>
+                  <svg width="44" height="44" viewBox="0 0 512 512" fill="none">
+                    <rect width="512" height="512" rx="112" fill="#0f0f10"/>
+                    <path fill="#f4f4f5" d="M86.3 107.9Q88 88 103.7 100.4L184.3 163.6Q200 176 220 176H292Q312 176 327.7 163.6L408.3 100.4Q424 88 425.7 107.9L438.3 252.1Q440 272 424.9 285.1L271.1 418.9Q256 432 240.9 418.9L87.1 285.1Q72 272 73.7 252.1Z"/>
+                    <path fill="#a1a1aa" d="M82.6 281.2Q72 272 85.6 275.4L186.4 300.6Q200 304 205.6 316.8L250.4 419.2Q256 432 245.4 422.8Z"/>
+                    <path fill="#a1a1aa" d="M429.4 281.2Q440 272 426.4 275.4L325.6 300.6Q312 304 306.4 316.8L261.6 419.2Q256 432 266.6 422.8Z"/>
+                    <path fill="#0f0f10" d="M153.9 241.4Q148 236 155.6 238.4L204.4 253.6Q212 256 207.6 262.7L200.4 273.3Q196 280 190.1 274.6Z"/>
+                    <path fill="#0f0f10" d="M358.1 241.4Q364 236 356.4 238.4L307.6 253.6Q300 256 304.4 262.7L311.6 273.3Q316 280 321.9 274.6Z"/>
+                    <circle cx="256" cy="400" r="22" fill="#0f0f10"/>
                   </svg>
                 </div>
                 <h1 class="welcome-title">Ark</h1>
-                <p class="welcome-subtitle">Estación de conocimiento e IA local</p>
+                <p class="welcome-subtitle" data-i18n="welcome.subtitle">Offline AI &amp; Knowledge Vault</p>
               </div>
 
               <div class="starter-grid">
-                <button class="starter-card" type="button" data-action="prompt" data-profile="strict_rag" data-prompt="Resumí los puntos clave y temas principales indexados en la biblioteca local.">
-                  <span class="starter-title">Explorar documentos indexados</span>
-                  <span class="starter-desc">Resumir los puntos clave de la biblioteca local</span>
+                <button class="starter-card" type="button" data-action="prompt" data-profile="strict_rag" data-starter-key="explore" data-prompt="Summarize the key points and main topics indexed in the local library.">
+                  <span class="starter-title" data-i18n="starter.explore.title">Explore indexed documents</span>
+                  <span class="starter-desc" data-i18n="starter.explore.desc">Summarize key topics from your local library</span>
                 </button>
-                <button class="starter-card" type="button" data-action="prompt" data-profile="strict_rag" data-prompt="Buscá en la biblioteca local referencias verificadas sobre el tema que necesito consultar y citá archivo y página exacta.">
-                  <span class="starter-title">Consulta técnica con citas</span>
-                  <span class="starter-desc">Buscar referencias específicas con página exacta</span>
+                <button class="starter-card" type="button" data-action="prompt" data-profile="strict_rag" data-starter-key="cite" data-prompt="Search the local library for verified references on my topic and cite exact filename and page.">
+                  <span class="starter-title" data-i18n="starter.cite.title">Cited technical lookup</span>
+                  <span class="starter-desc" data-i18n="starter.cite.desc">Find verified references with exact page numbers</span>
                 </button>
-                <button class="starter-card" type="button" data-action="prompt" data-profile="code_engineer" data-prompt="Necesito analizar un fragmento de código o diagnosticar un fallo de sistema paso a paso.">
-                  <span class="starter-title">Análisis de código o sistemas</span>
-                  <span class="starter-desc">Revisar un fragmento de código o diagnosticar un error</span>
+                <button class="starter-card" type="button" data-action="prompt" data-profile="code_engineer" data-starter-key="code" data-prompt="Help me review a code snippet or diagnose a system issue step by step.">
+                  <span class="starter-title" data-i18n="starter.code.title">Code or systems analysis</span>
+                  <span class="starter-desc" data-i18n="starter.code.desc">Review code snippets or diagnose an error</span>
                 </button>
                 <button class="starter-card" type="button" data-action="system">
-                  <span class="starter-title">Modo sin conexión listo</span>
-                  <span class="starter-desc">Consultar el estado del hardware y modelos locales</span>
+                  <span class="starter-title" data-i18n="starter.offline.title">Offline mode ready</span>
+                  <span class="starter-desc" data-i18n="starter.offline.desc">Inspect detected hardware and local models</span>
                 </button>
               </div>
             </div>
 
-            <!-- Hilo de mensajes -->
+            <!-- Message thread -->
             <div id="messages" class="messages hidden" aria-live="polite"></div>
           </div>
         </div>
 
-        <!-- Composer flotante inferior -->
+        <!-- Bottom floating composer -->
         <div class="composer-dock">
           <form id="chat-form" class="composer-shell">
             <input id="image-file-input" type="file" accept="image/*" class="hidden">
@@ -164,18 +184,18 @@
 
             <div id="session-docs-bar" class="session-docs-bar hidden" aria-live="polite">
               <div id="session-docs-chips" class="session-docs-chips"></div>
-              <button id="clear-session-docs-btn" class="session-clear-btn" type="button" title="Eliminar documentos efímeros de la memoria RAM">
-                Limpiar RAM
+              <button id="clear-session-docs-btn" class="session-clear-btn" type="button" title="Remove ephemeral documents from RAM" data-i18n="composer.clearRam" data-i18n-title="composer.clearRamTitle">
+                Clear RAM
               </button>
             </div>
 
             <div id="image-preview-bar" class="image-preview-bar hidden">
               <div class="image-thumb-card">
-                <img id="image-preview-thumb" class="image-preview-thumb" alt="Imagen adjunta">
+                <img id="image-preview-thumb" class="image-preview-thumb" alt="Attached image" data-i18n-alt="composer.attachedImage">
                 <div class="image-thumb-info">
-                  <span id="image-preview-name" class="image-preview-name">Imagen</span>
+                  <span id="image-preview-name" class="image-preview-name">Image</span>
                 </div>
-                <button id="remove-image-btn" class="image-remove-btn" type="button" aria-label="Quitar imagen adjunta" title="Quitar imagen">×</button>
+                <button id="remove-image-btn" class="image-remove-btn" type="button" aria-label="Remove attached image" title="Remove image" data-i18n-aria="composer.removeImage" data-i18n-title="composer.removeImage">×</button>
               </div>
             </div>
 
@@ -183,12 +203,13 @@
               id="prompt-input"
               class="composer-textarea"
               rows="1"
-              placeholder="Escribí una consulta local o arrastrá PDF, MD, TXT en RAM..."
+              placeholder="Ask locally or drop PDF, MD, TXT files into RAM..."
+              data-i18n-placeholder="composer.placeholder"
             ></textarea>
 
             <div class="composer-toolbar">
               <div class="composer-tools-left">
-                <button id="attach-doc-btn" class="composer-plus-btn" type="button" title="Cargar documento efímero en RAM (.pdf, .md, .txt · máx. 25 MB, sin escribir en USB)" aria-label="Cargar documento en RAM">
+                <button id="attach-doc-btn" class="composer-plus-btn" type="button" title="Load ephemeral document into RAM (.pdf, .md, .txt · max 25 MiB, zero USB writes)" aria-label="Load document into RAM" data-i18n-title="composer.attachDocTitle" data-i18n-aria="composer.attachDocAria">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
                     <polyline points="14 2 14 8 20 8"/>
@@ -197,7 +218,7 @@
                   </svg>
                 </button>
 
-                <button id="attach-image-btn" class="composer-plus-btn" type="button" title="Adjuntar imagen (máx. 5 MiB)" aria-label="Adjuntar imagen">
+                <button id="attach-image-btn" class="composer-plus-btn" type="button" title="Attach image (max 5 MiB)" aria-label="Attach image" data-i18n-title="composer.attachImageTitle" data-i18n-aria="composer.attachImageAria">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <rect x="3" y="3" width="18" height="18" rx="2"/>
                     <circle cx="8.5" cy="8.5" r="1.5"/>
@@ -205,26 +226,26 @@
                   </svg>
                 </button>
 
-                <select id="prompt-profile-select" class="composer-select" aria-label="Modo de respuesta">
-                  <option value="strict_rag" selected>Documental (RAG)</option>
-                  <option value="code_engineer">Técnico y Código</option>
-                  <option value="field_medical">Consulta Médica</option>
-                  <option value="free_technical">Asistente Libre</option>
+                <select id="prompt-profile-select" class="composer-select" aria-label="Response mode" data-i18n-aria="composer.profileAria">
+                  <option value="strict_rag" selected data-i18n="profile.strict_rag">Documental (RAG)</option>
+                  <option value="code_engineer" data-i18n="profile.code_engineer">Technical &amp; Code</option>
+                  <option value="field_medical" data-i18n="profile.field_medical">Field Medical</option>
+                  <option value="free_technical" data-i18n="profile.free_technical">Free Assistant</option>
                 </select>
 
-                <label class="rag-pill" title="Inyectar fragmentos verificados de la biblioteca SQLite local">
+                <label class="rag-pill" title="Inject verified snippets from the local SQLite library" data-i18n-title="composer.ragTitle">
                   <input id="use-rag-checkbox" type="checkbox" checked>
-                  <span>Biblioteca</span>
+                  <span data-i18n="composer.rag">Library</span>
                 </label>
               </div>
 
               <div class="composer-tools-right">
-                <button id="stop-btn" class="circle-action-btn stop hidden" type="button" title="Detener generación" aria-label="Detener generación">
+                <button id="stop-btn" class="circle-action-btn stop hidden" type="button" title="Stop generation" aria-label="Stop generation" data-i18n-title="composer.stop" data-i18n-aria="composer.stop">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                     <rect x="6" y="6" width="12" height="12" rx="2"/>
                   </svg>
                 </button>
-                <button id="send-btn" class="circle-action-btn send" type="submit" title="Enviar consulta" aria-label="Enviar consulta">
+                <button id="send-btn" class="circle-action-btn send" type="submit" title="Send message" aria-label="Send message" data-i18n-title="composer.send" data-i18n-aria="composer.send">
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M12 19V5M5 12l7-7 7 7"/>
                   </svg>
@@ -235,13 +256,13 @@
         </div>
       </section>
 
-      <!-- Vista 2: Búsqueda Documental (Zero-AI Spotlight) -->
-      <section id="view-search" class="view-pane" aria-label="Búsqueda documental sin IA">
+      <!-- View 2: Document Search (Zero-AI Spotlight) -->
+      <section id="view-search" class="view-pane" aria-label="Document Search" data-i18n-aria="search.title">
         <div class="search-scroll">
           <div class="search-container">
             <div class="search-hero">
-              <h2>Búsqueda Documental</h2>
-              <p>Consulta instantánea sobre el índice local SQLite sin requerir modelo de lenguaje.</p>
+              <h2 data-i18n="search.title">Document Search</h2>
+              <p data-i18n="search.subtitle">Instant lookup across the local SQLite index without requiring a language model.</p>
             </div>
 
             <form id="search-form" class="spotlight-bar">
@@ -253,51 +274,51 @@
                 id="search-input"
                 class="spotlight-input"
                 type="search"
-                placeholder="Buscar en manuales y documentos locales..."
+                placeholder="Search local manuals and documents..."
+                data-i18n-placeholder="search.placeholder"
                 autocomplete="off"
                 required
               >
-              <select id="search-mode" class="spotlight-select" aria-label="Motor de búsqueda">
-                <option value="hybrid" selected>Híbrido FTS5 + Vector</option>
-                <option value="fts">Exacto FTS5</option>
+              <select id="search-mode" class="spotlight-select" aria-label="Search engine" data-i18n-aria="search.modeAria">
+                <option value="hybrid" selected data-i18n="search.hybrid">Hybrid FTS5 + Vector</option>
+                <option value="fts" data-i18n="search.fts">Exact FTS5</option>
               </select>
-              <select id="search-limit" class="spotlight-select compact" aria-label="Cantidad de resultados">
+              <select id="search-limit" class="spotlight-select compact" aria-label="Result limit" data-i18n-aria="search.limitAria">
                 <option value="6" selected>6</option>
                 <option value="12">12</option>
                 <option value="20">20</option>
               </select>
-              <button id="search-btn" class="spotlight-submit" type="submit">Buscar</button>
+              <button id="search-btn" class="spotlight-submit" type="submit" data-i18n="search.submit">Search</button>
             </form>
 
             <div id="search-results" class="search-results">
-              <div class="search-empty">Ingresá términos clave para explorar fragmentos indexados y abrir su página original en PDF.</div>
+              <div class="search-empty" data-i18n="search.empty">Enter keywords to explore indexed snippets and open the original PDF page.</div>
             </div>
           </div>
         </div>
       </section>
 
-      <!-- Vista 3: Mapas Offline PMTiles -->
-      <section id="view-maps" class="view-pane" aria-label="Mapas offline PMTiles">
+      <!-- View 3: Offline Maps PMTiles -->
+      <section id="view-maps" class="view-pane" aria-label="Offline Maps PMTiles" data-i18n-aria="maps.title">
         <div class="maps-layout">
           <div class="maps-toolbar">
             <div class="maps-toolbar-left">
-              <select id="maps-file-select" class="maps-select hidden" aria-label="Archivo PMTiles activo"></select>
+              <select id="maps-file-select" class="maps-select hidden" aria-label="Active PMTiles archive" data-i18n-aria="maps.fileAria"></select>
               <span id="maps-type-badge" class="mini-tag hidden">PMTiles v3</span>
               <span id="maps-zoom-badge" class="mini-tag hidden">z0–z0</span>
               <span id="maps-bounds-badge" class="maps-meta-text hidden"></span>
             </div>
             <div class="maps-toolbar-right">
               <div id="maps-zoom-controls" class="maps-zoom-group hidden">
-                <button id="maps-zoom-out-btn" class="topbar-btn compact-icon-btn" type="button" title="Alejar" aria-label="Alejar">−</button>
+                <button id="maps-zoom-out-btn" class="topbar-btn compact-icon-btn" type="button" title="Zoom out" aria-label="Zoom out" data-i18n-title="maps.zoomOut" data-i18n-aria="maps.zoomOut">−</button>
                 <span id="maps-current-zoom" class="maps-zoom-readout">z2</span>
-                <button id="maps-zoom-in-btn" class="topbar-btn compact-icon-btn" type="button" title="Acercar" aria-label="Acercar">+</button>
-                <button id="maps-reset-view-btn" class="topbar-btn" type="button" title="Centrar en los límites del mapa">Centrar</button>
+                <button id="maps-zoom-in-btn" class="topbar-btn compact-icon-btn" type="button" title="Zoom in" aria-label="Zoom in" data-i18n-title="maps.zoomIn" data-i18n-aria="maps.zoomIn">+</button>
+                <button id="maps-reset-view-btn" class="topbar-btn" type="button" title="Center on map bounds" data-i18n="maps.center" data-i18n-title="maps.centerTitle">Center</button>
               </div>
-              <button id="maps-reload-btn" class="topbar-btn" type="button" title="Reescanear carpeta maps/">Actualizar</button>
+              <button id="maps-reload-btn" class="topbar-btn" type="button" title="Rescan maps/ directory" data-i18n="common.refresh" data-i18n-title="maps.refreshTitle">Refresh</button>
             </div>
           </div>
 
-          <!-- Estado vacío cuando no hay archivos .pmtiles en maps/ -->
           <div id="maps-empty-state" class="maps-empty-wrap">
             <div class="maps-empty-card">
               <div class="maps-empty-icon" aria-hidden="true">
@@ -307,36 +328,34 @@
                   <line x1="16" y1="6" x2="16" y2="22"/>
                 </svg>
               </div>
-              <h2 class="maps-empty-title">Mapas Offline en Archivo Único (.pmtiles)</h2>
-              <p class="maps-empty-desc">
-                No se detectaron archivos <code>.pmtiles</code> dentro de la carpeta <code>maps/</code> del medio portable.
-                Ark sirve mapas regionales o planetarios directamente desde USB en modo solo lectura mediante peticiones HTTP <code>Range</code> sin cargar el archivo completo en RAM.
+              <h2 class="maps-empty-title" data-i18n="maps.emptyTitle">Single-File Offline Maps (.pmtiles)</h2>
+              <p class="maps-empty-desc" data-i18n="maps.emptyDesc">
+                No .pmtiles archives were found inside the portable maps/ folder. Ark serves regional or global maps read-only directly from USB using HTTP Range requests without loading the full archive into RAM.
               </p>
               <div class="maps-steps">
                 <div class="maps-step">
                   <span class="maps-step-num">1</span>
                   <div>
-                    <strong>Copiá un archivo regional <code>.pmtiles</code> (v3)</strong>
-                    <p>Ubicá cualquier archivo raster (PNG, JPEG, WebP) o vectorial (MVT) en <code>&lt;usb&gt;/maps/region.pmtiles</code>.</p>
+                    <strong data-i18n="maps.step1Title">Copy a regional .pmtiles (v3) archive</strong>
+                    <p data-i18n="maps.step1Desc">Place any raster (PNG, JPEG, WebP) or vector (MVT) archive inside &lt;usb&gt;/maps/region.pmtiles.</p>
                   </div>
                 </div>
                 <div class="maps-step">
                   <span class="maps-step-num">2</span>
                   <div>
-                    <strong>Lectura parcial instantánea (0 % red externa)</strong>
-                    <p>Presioná <em>Actualizar</em> para leer el encabezado PMTiles v3 y explorar el mapa con desplazamiento y zoom local.</p>
+                    <strong data-i18n="maps.step2Title">Instant partial reads (0 % external network)</strong>
+                    <p data-i18n="maps.step2Desc">Click Refresh to read the PMTiles v3 header and explore locally with pan and zoom.</p>
                   </div>
                 </div>
               </div>
             </div>
           </div>
 
-          <!-- Visor interactivo Pan / Zoom -->
           <div id="maps-stage-wrap" class="maps-stage-wrap hidden">
-            <canvas id="maps-canvas" class="maps-canvas" aria-label="Lienzo interactivo de mapa offline"></canvas>
+            <canvas id="maps-canvas" class="maps-canvas" aria-label="Interactive offline map canvas" data-i18n-aria="maps.canvasAria"></canvas>
 
-            <div id="maps-vector-notice" class="maps-floating-notice hidden">
-              Archivo vectorial MVT · Inspector offline de cobertura Hilbert, coordenadas y tamaño por tesela
+            <div id="maps-vector-notice" class="maps-floating-notice hidden" data-i18n="maps.vectorNotice">
+              Vector MVT archive · Offline Hilbert coverage, coordinates, and tile size inspector
             </div>
 
             <div id="maps-error-notice" class="maps-floating-notice err hidden" role="alert"></div>
@@ -349,116 +368,116 @@
         </div>
       </section>
 
-      <!-- Vista 4: Kiwix -->
-      <section id="view-kiwix" class="view-pane" aria-label="Enciclopedia Kiwix">
+      <!-- View 4: Kiwix -->
+      <section id="view-kiwix" class="view-pane" aria-label="Kiwix Encyclopedia" data-i18n-aria="kiwix.title">
         <div class="kiwix-bar">
-          <span id="kiwix-files-label" class="kiwix-label">Enciclopedia ZIM local</span>
+          <span id="kiwix-files-label" class="kiwix-label" data-i18n="kiwix.label">Local ZIM encyclopedia</span>
           <div class="kiwix-actions">
-            <button id="kiwix-reload-btn" class="topbar-btn" type="button">Recargar</button>
-            <a href="/api/kiwix/" target="_blank" rel="noopener" class="topbar-btn">Abrir en pestaña</a>
+            <button id="kiwix-reload-btn" class="topbar-btn" type="button" data-i18n="kiwix.reload">Reload</button>
+            <a href="/api/kiwix/" target="_blank" rel="noopener" class="topbar-btn" data-i18n="kiwix.openTab">Open in tab</a>
           </div>
         </div>
-        <iframe id="kiwix-iframe" class="kiwix-frame" title="Enciclopedia local Kiwix"></iframe>
+        <iframe id="kiwix-iframe" class="kiwix-frame" title="Local Kiwix encyclopedia" data-i18n-title="kiwix.frameTitle"></iframe>
       </section>
     </div>
   </div>
 
-  <!-- Modal de Sistema & Hardware -->
+  <!-- System & Hardware Modal -->
   <div id="system-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="system-modal-title">
     <div class="modal-card wide">
       <div class="modal-header">
         <div>
-          <h3 id="system-modal-title" class="modal-title">Sistema y Hardware</h3>
-          <p class="modal-sub">Diagnóstico local, plan de ejecución y telemetría en tiempo real</p>
+          <h3 id="system-modal-title" class="modal-title" data-i18n="sys.title">System &amp; Hardware</h3>
+          <p class="modal-sub" data-i18n="sys.sub">Local diagnostics, execution plan, and real-time telemetry</p>
         </div>
         <div class="modal-header-actions">
-          <button id="system-refresh-btn" class="topbar-btn" type="button">Actualizar</button>
-          <button id="system-modal-close" class="icon-btn" type="button" aria-label="Cerrar">×</button>
+          <button id="system-refresh-btn" class="topbar-btn" type="button" data-i18n="common.refresh">Refresh</button>
+          <button id="system-modal-close" class="icon-btn" type="button" aria-label="Close" data-i18n-aria="common.close">×</button>
         </div>
       </div>
 
       <div class="system-grid">
         <div class="sys-block">
-          <div class="sys-block-title">Hardware Detectado</div>
+          <div class="sys-block-title" data-i18n="sys.hwBlock">Detected Hardware</div>
           <dl class="sys-kv">
-            <dt>RAM Disponible / Total</dt><dd id="sys-ram">—</dd>
-            <dt>CPU (Físicos / Lógicos)</dt><dd id="sys-cpu">—</dd>
-            <dt>SIMD / Gráficos</dt><dd id="sys-features">—</dd>
+            <dt data-i18n="sys.ram">Available / Total RAM</dt><dd id="sys-ram">—</dd>
+            <dt data-i18n="sys.cpu">CPU (Physical / Logical)</dt><dd id="sys-cpu">—</dd>
+            <dt data-i18n="sys.simd">SIMD / Graphics</dt><dd id="sys-features">—</dd>
             <dt>GPU</dt><dd id="sys-gpu">—</dd>
           </dl>
         </div>
 
         <div class="sys-block">
-          <div class="sys-block-title">Motor e Inferencia</div>
+          <div class="sys-block-title" data-i18n="sys.engineBlock">Engine &amp; Inference</div>
           <dl class="sys-kv">
-            <dt>Estado Motor</dt><dd id="sys-engine-status">—</dd>
-            <dt>Tier / Backend</dt><dd id="sys-tier">—</dd>
-            <dt>Modelo Activo</dt><dd id="sys-model">—</dd>
-            <dt>Parámetros</dt><dd id="sys-params">—</dd>
+            <dt data-i18n="sys.engineStatus">Engine Status</dt><dd id="sys-engine-status">—</dd>
+            <dt data-i18n="sys.tier">Tier / Backend</dt><dd id="sys-tier">—</dd>
+            <dt data-i18n="sys.model">Active Model</dt><dd id="sys-model">—</dd>
+            <dt data-i18n="sys.params">Parameters</dt><dd id="sys-params">—</dd>
           </dl>
         </div>
 
         <div class="sys-block">
-          <div class="sys-block-title">Biblioteca SQLite</div>
+          <div class="sys-block-title" data-i18n="sys.ragBlock">SQLite Library</div>
           <dl class="sys-kv">
-            <dt>Estado Índice</dt><dd id="sys-rag-status">—</dd>
-            <dt>Modo Búsqueda</dt><dd id="sys-rag-mode">—</dd>
-            <dt>Archivo</dt><dd id="sys-rag-path" class="mono-break">—</dd>
+            <dt data-i18n="sys.ragStatus">Index Status</dt><dd id="sys-rag-status">—</dd>
+            <dt data-i18n="sys.ragMode">Search Mode</dt><dd id="sys-rag-mode">—</dd>
+            <dt data-i18n="sys.ragFile">File</dt><dd id="sys-rag-path" class="mono-break">—</dd>
             <dt>Kiwix ZIM</dt><dd id="sys-kiwix-status">—</dd>
           </dl>
         </div>
 
         <div class="sys-block">
-          <div class="sys-block-title">Telemetría Sesión</div>
+          <div class="sys-block-title" data-i18n="sys.telemetryBlock">Session Telemetry</div>
           <dl class="sys-kv">
-            <dt>Velocidad</dt><dd id="sys-tps">—</dd>
+            <dt data-i18n="sys.speed">Speed</dt><dd id="sys-tps">—</dd>
             <dt>TTFT</dt><dd id="sys-ttft">—</dd>
-            <dt>Red en Runtime</dt><dd>127.0.0.1 (0 % externa)</dd>
+            <dt data-i18n="sys.network">Runtime Network</dt><dd data-i18n="sys.networkVal">127.0.0.1 (0 % external)</dd>
           </dl>
         </div>
       </div>
 
       <div id="sys-diagnostic-note" class="sys-note hidden"></div>
 
-      <!-- Benchmark Local Offline (USB + RAG) -->
+      <!-- Offline Local Benchmark -->
       <div class="sys-panel">
         <div class="sys-panel-head">
           <div>
-            <div class="sys-block-title no-margin">Benchmark Local Offline (Solo Lectura)</div>
-            <p class="sys-panel-sub">Mide lectura secuencial del medio y latencia híbrida SQLite FTS5 + Vector</p>
+            <div class="sys-block-title no-margin" data-i18n="bench.title">Offline Local Benchmark (Read-Only)</div>
+            <p class="sys-panel-sub" data-i18n="bench.sub">Measures sequential media read speed and hybrid SQLite FTS5 + Vector latency</p>
           </div>
-          <button id="run-benchmark-btn" class="topbar-btn" type="button">Ejecutar benchmark</button>
+          <button id="run-benchmark-btn" class="topbar-btn" type="button" data-i18n="bench.run">Run benchmark</button>
         </div>
         <div id="benchmark-results" class="benchmark-grid">
           <div class="bench-metric">
-            <span class="bench-label">Lectura secuencial</span>
+            <span class="bench-label" data-i18n="bench.seqRead">Sequential read</span>
             <strong id="bench-usb-speed" class="bench-value">— MB/s</strong>
-            <span id="bench-usb-detail" class="bench-sub">Sin ejecutar</span>
+            <span id="bench-usb-detail" class="bench-sub" data-i18n="bench.notRun">Not run yet</span>
           </div>
           <div class="bench-metric">
-            <span class="bench-label">Consulta híbrida RAG</span>
+            <span class="bench-label" data-i18n="bench.ragLatency">Hybrid RAG query</span>
             <strong id="bench-rag-latency" class="bench-value">— ms</strong>
-            <span id="bench-rag-detail" class="bench-sub">Promedio por búsqueda</span>
+            <span id="bench-rag-detail" class="bench-sub" data-i18n="bench.avgSearch">Average per search</span>
           </div>
         </div>
       </div>
 
-      <!-- Panel Conectar Agentes / IDEs (API OpenAI Local) -->
+      <!-- Connect Agents / IDEs Panel -->
       <div id="agents-panel" class="sys-panel">
         <div class="sys-panel-head">
           <div>
-            <div class="sys-block-title no-margin">Conectar Agentes e IDEs (API OpenAI Local)</div>
-            <p class="sys-panel-sub">Compatible con Cline, Continue, OpenCode y clientes OpenAI sin tráfico externo</p>
+            <div class="sys-block-title no-margin" data-i18n="agents.title">Connect Agents &amp; IDEs (Local OpenAI API)</div>
+            <p class="sys-panel-sub" data-i18n="agents.sub">Compatible with Cline, Continue, OpenCode, and OpenAI clients with zero external traffic</p>
           </div>
         </div>
 
         <div class="ide-url-row">
           <span class="ide-url-label">Base URL</span>
           <code id="ide-base-url" class="ide-url-code">/v1</code>
-          <button id="copy-base-url-btn" class="code-copy-btn" type="button">Copiar URL</button>
+          <button id="copy-base-url-btn" class="code-copy-btn" type="button" data-i18n="agents.copyUrl">Copy URL</button>
         </div>
 
-        <div class="ide-tabs" role="tablist" aria-label="Configuración por cliente">
+        <div class="ide-tabs" role="tablist" aria-label="Client configuration" data-i18n-aria="agents.tabsAria">
           <button class="ide-tab active" type="button" data-agent="cline">Cline</button>
           <button class="ide-tab" type="button" data-agent="continue">Continue</button>
           <button class="ide-tab" type="button" data-agent="opencode">OpenCode</button>
@@ -468,38 +487,38 @@
         <div class="code-block compact-code">
           <div class="code-block-header">
             <span id="ide-snippet-title">Cline / Roo Code</span>
-            <button id="copy-ide-snippet-btn" type="button" class="code-copy-btn">Copiar</button>
+            <button id="copy-ide-snippet-btn" type="button" class="code-copy-btn" data-i18n="common.copy">Copy</button>
           </div>
           <pre><code id="ide-snippet-code"></code></pre>
         </div>
       </div>
 
       <div class="modal-footer">
-        <button id="open-lan-from-sys-btn" class="topbar-btn hidden" type="button">Red LAN y Código QR</button>
+        <button id="open-lan-from-sys-btn" class="topbar-btn hidden" type="button" data-i18n="sys.openLan">LAN Access &amp; QR Code</button>
       </div>
     </div>
   </div>
 
-  <!-- Modal Red LAN y QR SVG -->
+  <!-- LAN Access & QR Modal -->
   <div id="lan-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="lan-modal-title">
     <div class="modal-card">
       <div class="modal-header">
         <div>
-          <h3 id="lan-modal-title" class="modal-title">Acceso en Red Local</h3>
-          <p class="modal-sub">Escaneá el código QR desde dispositivos en la misma red Wi-Fi sin Internet</p>
+          <h3 id="lan-modal-title" class="modal-title" data-i18n="lan.title">Local Network Access</h3>
+          <p class="modal-sub" data-i18n="lan.sub">Scan the QR code from devices on the same Wi-Fi without Internet</p>
         </div>
-        <button id="lan-modal-close" class="icon-btn" type="button" aria-label="Cerrar">×</button>
+        <button id="lan-modal-close" class="icon-btn" type="button" aria-label="Close" data-i18n-aria="common.close">×</button>
       </div>
 
-      <div id="lan-qr-container" class="qr-box" aria-label="Código QR de conexión LAN"></div>
+      <div id="lan-qr-container" class="qr-box" aria-label="LAN connection QR code" data-i18n-aria="lan.qrAria"></div>
 
       <div class="lan-info-rows">
         <div class="lan-row">
-          <span class="lan-label">Dirección local</span>
+          <span class="lan-label" data-i18n="lan.address">Local address</span>
           <span id="lan-url-text" class="lan-value">—</span>
         </div>
         <div class="lan-row">
-          <span class="lan-label">PIN de acceso</span>
+          <span class="lan-label" data-i18n="lan.pin">Access PIN</span>
           <span id="lan-pin-text" class="lan-pin">—</span>
         </div>
       </div>
@@ -507,13 +526,13 @@
     </div>
   </div>
 
-  <!-- Overlay de Autenticación por PIN para clientes LAN -->
+  <!-- LAN PIN Authentication Overlay -->
   <div id="pin-auth-overlay" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="pin-modal-title">
     <div class="modal-card">
       <div class="modal-header">
         <div>
-          <h3 id="pin-modal-title" class="modal-title">Acceso Protegido</h3>
-          <p class="modal-sub">Ingresá el PIN de 6 dígitos mostrado en el equipo anfitrión</p>
+          <h3 id="pin-modal-title" class="modal-title" data-i18n="pin.title">Protected Access</h3>
+          <p class="modal-sub" data-i18n="pin.sub">Enter the 6-digit PIN displayed on the host machine</p>
         </div>
       </div>
       <form id="pin-auth-form" class="pin-form">
@@ -527,7 +546,7 @@
           required
         >
         <div id="pin-error-msg" class="pin-error hidden" role="alert"></div>
-        <button id="pin-submit-btn" class="primary-btn" type="submit">Desbloquear</button>
+        <button id="pin-submit-btn" class="primary-btn" type="submit" data-i18n="pin.submit">Unlock</button>
       </form>
     </div>
   </div>

@@ -1,31 +1,43 @@
 <img src="docs/assets/logo.svg" alt="Ark" width="64" />
 
-# `ark-ai` (`v1.6.0`)
+# `ark-ai` (`v1.7.1`)
 
 **English** | **[Español](docs/README.es.md)**
 
 [![CI](https://github.com/ark-offline/ark-ai/actions/workflows/ci.yml/badge.svg)](.github/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Rust: Edition 2024](https://img.shields.io/badge/Rust-Edition_2024-orange.svg)](Cargo.toml)
-[![Version: 1.6.0](https://img.shields.io/badge/version-1.6.0-success.svg)](CHANGELOG.md)
+[![Version: 1.7.1](https://img.shields.io/badge/version-1.7.1-success.svg)](CHANGELOG.md)
 
 > **100 % air-gapped, double-click ready, read-only USB AI & offline knowledge vault written in pure Rust.**
-> Runs zero-install from removable media with `0 %` external network traffic at runtime (`127.0.0.1` loopback), native fox icon on Windows executables, a 4-step visual Web Wizard in `usb-builder`, automatic browser launch in `launcher`, hybrid + ephemeral RAM SQLite RAG, multi-engine inference, and single-file `.pmtiles` offline maps.
+> Runs zero-install from removable media with `0 %` external network traffic at runtime (`127.0.0.1` loopback), unified Ark fox identity, **Spectre Mode** (zero-trace incognito with instant RAM purge & `no-store` headers), **English default + live `EN / ES` switcher**, modern AI chat controls (edit, regenerate, stop, copy, rename/export), native `egui` desktop GUI in `usb-builder` (with `--web` fallback & static `musl` Linux build), hybrid + ephemeral RAM SQLite RAG, multi-engine inference, and single-file `.pmtiles` offline maps.
 
 ---
 
-## Zero-CLI Double-Click Flow (`v1.6.0`)
+## Screenshots
 
-- **Create a USB (`usb-builder`):** Double-click `usb-builder.exe` (or run `./usb-builder` / `usb-builder ui`) to launch the embedded 4-step dark minimalist Web Wizard on `127.0.0.1:8090` — choose a preset (`dev`, `survival`, `medical`, `custom`), add local documents/maps/ZIM/models, pick a mounted drive in 1 click, and run `init` → `pack` → `verify` with live progress and `CHECKSUMS.sha256` verification. Existing CLI commands (`init`, `index`, `pack`, `verify`) remain intact for automation.
-- **Launch Ark (`launcher`):** Double-click `launcher.exe` (or `./launcher`) to auto-probe hardware, start local services on `127.0.0.1`, and automatically open the web console in your default browser. Pass `--no-open` (or `--no-browser`) for headless environments.
+| Native USB Builder (`egui` / `glow`) | Launcher Chat + Hybrid RAG |
+| :---: | :---: |
+| ![Ark USB Builder native desktop window](docs/assets/screenshots/wizard-native.png) | ![Ark Launcher chat with verified RAG citations](docs/assets/screenshots/launcher-chat-rag.png) |
+| **Offline Maps (`.pmtiles` v3)** | **Agents / API & Hardware Diagnostics** |
+| ![Ark offline PMTiles map viewer](docs/assets/screenshots/launcher-maps.png) | ![Ark local OpenAI API and hardware panel](docs/assets/screenshots/launcher-agents-hw.png) |
 
 ---
 
-## Verified Binary Footprint (`v1.6.0` `--release`)
+## Zero-CLI Double-Click Flow (`v1.7.1`)
 
-| Metric | Measured Result (`v1.6.0`) | Scope & Notes |
+- **Create a USB (`usb-builder`):** Double-click `usb-builder.exe` (or run `./usb-builder` / `usb-builder ui`) to open the **native Rust desktop window** (`eframe`/`egui` with `glow` OpenGL + `rfd` native dialogs & Drag & Drop) on Windows 7/10/11 and macOS, featuring a 4-step dark minimalist flow (**Profile**, **Content**, **USB Target**, **Build**) with an `EN / ES` toggle. Pass `usb-builder ui --web` (or run the static `linux-x86_64-musl` binary) to use the embedded `std::net` Web Wizard on `127.0.0.1:8090`. Existing CLI commands (`init`, `index`, `pack`, `verify`) remain intact.
+- **Launch Ark (`launcher`):** Double-click `launcher.exe` (or `./launcher`) to auto-probe hardware, start local services on `127.0.0.1`, and automatically open the web console in your default browser. Toggle **Spectre Mode** in the top bar for zero browser-storage writes and immediate DOM + `:memory:` RAG purge. Pass `--no-open` (or `--no-browser`) for headless environments.
+
+---
+
+## Verified Binary Footprint (`v1.7.1` `--release` `+crt-static`, Windows x86_64)
+
+| Metric | Measured Result (`v1.7.1`) | Scope & Notes |
 | :--- | :--- | :--- |
-| **Workspace Test Suite** | **`83 / 83` passing** (`0` failed, `0` ignored) | `hw-probe` (7), `launcher` (39), `rag-engine` (12), `tier-selector` (12), `usb-builder` (13) on Windows x86_64 |
+| **`launcher.exe` (`--release`)** | **`6.89 MiB`** (`7.23 MB`) | Static CRT, unified fox SVG/ICO, Spectre Mode, `EN / ES` i18n, chat actions, RAG, PMTiles |
+| **`usb-builder.exe` (`--release --features native-gui`)** | **`7.83 MiB`** (`8.21 MB`) | Static CRT, native `egui` + `glow` OpenGL + `rfd` dialogs + Drag & Drop + Web Wizard fallback |
+| **Workspace Test Suite** | **`92 / 92` passing** (`0` failed, `0` ignored) | `hw-probe` (7), `launcher` (40), `rag-engine` (12), `tier-selector` (12), `usb-builder` (21) on Windows x86_64 |
 | **Production Safety Audit** | **`0` `.unwrap()` / `.expect()` / `panic!()`** | Verified across non-test code in all 5 workspace crates; `clippy --all-targets -- -D warnings` clean |
 | **Windows Native Icon** | **`docs/assets/ark.ico`** (`34.5 KiB`, 5 frames) | Embedded via `build.rs` + `rc.exe` (`16/32/48/64` DIB + `256` PNG), Win7/10/11 compatible |
 
@@ -48,7 +60,13 @@ Measured on Windows x86_64 (`rustc 1.99.1`, **AMD Ryzen 5 5600G** `6C/12T` `AVX2
 
 ---
 
-## Key Capabilities (`v1.0.0` → `v1.5.0`)
+## Key Capabilities (`v1.0.0` → `v1.7.1`)
+
+- **Unified Fox Identity, Spectre Mode, i18n & Modern Chat (`v1.7.1`, [`packages/launcher`](packages/launcher), [`packages/usb-builder`](packages/usb-builder)):**
+  - Unified geometric Ark fox mark across `launcher` empty state, inline favicon / `/favicon.ico`, Windows `.exe` icons, and `usb-builder`'s native `egui` title bar.
+  - **Spectre Mode (Zero-Trace Incognito):** Toggle in `launcher`'s top bar disables all `localStorage`/`sessionStorage` writes, adds a **Purge / Clear** action, enforces `Cache-Control: no-store, no-cache, must-revalidate` + `Pragma: no-cache` on `/api/chat*` and `/api/session/*`, and wipes DOM/input/`:memory:` RAM on toggle off, new chat, or tab close (`beforeunload`/`pagehide` -> `POST /api/session/clear`).
+  - **English Default + Live `EN / ES` Switcher:** Instant zero-reload toggle in both `launcher` and `usb-builder` (native `egui` window and `--web` Web Wizard).
+  - **Modern Chat Actions:** Inline user message **Edit & Resend**, **Regenerate** last assistant turn, **Stop** streaming SSE (`AbortController`), per-message **Copy** + Markdown **Copy code** buttons, and sidebar **Rename / Export `.md` / Delete** (outside Spectre Mode).
 
 - **Hardware Auto-Probe & Anti-OOM Tiering ([`core/hw-probe`](core/hw-probe), [`core/tier-selector`](core/tier-selector)):**
   Detects RAM, physical/logical CPU cores, AVX2/AVX-512 flags, Vulkan availability, NVIDIA GPUs (`nvidia-smi`), and AMD/Intel GPUs natively via Win32 `DXGI` on Windows and `/sys/class/drm` (`sysfs`) on Linux. Selects compute backend (`cuda`, `vulkan`, `cpu-avx2`, `cpu-generic`, `bitnet`), thread count (`-t`), safe GPU layer offload (`-ngl`), and context size (`-c`) to prevent out-of-memory crashes, marking models as `Optimal`, `Partial`, or `Incompatible`.

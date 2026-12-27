@@ -2,10 +2,437 @@
   'use strict';
 
   const CONVERSATIONS_KEY = 'ark_ai_conversations_v2';
+  const LANG_KEY = 'ark_ai_lang_v1';
   const MAX_CONVERSATIONS = 40;
   const MAX_IMAGE_DATA_URL_BYTES = 5 * 1024 * 1024;
   const MAX_SESSION_DOC_BYTES = 25 * 1024 * 1024;
   const ALLOWED_PROFILES = ['strict_rag', 'code_engineer', 'field_medical', 'free_technical'];
+
+  const I18N = {
+    en: {
+      'page.title': 'Ark · Offline AI & Knowledge Vault',
+      'sidebar.aria': 'Navigation and history',
+      'sidebar.newChat': 'New chat',
+      'sidebar.modeAria': 'Workspace mode',
+      'sidebar.recent': 'Recent',
+      'sidebar.clear': 'Clear',
+      'sidebar.clearTitle': 'Delete all local history',
+      'sidebar.historyAria': 'Recent conversations',
+      'sidebar.empty': 'No saved conversations',
+      'sidebar.hwTitle': 'Inspect hardware, telemetry, and local network',
+      'sidebar.probing': 'Probing system...',
+      'sidebar.spectreNotice': 'Spectre Mode is active. Conversation history is disabled and nothing is saved to browser storage.',
+      'sidebar.renameTitle': 'Rename conversation',
+      'sidebar.exportTitle': 'Export conversation (.md)',
+      'sidebar.deleteTitle': 'Delete conversation',
+      'nav.chat': 'AI Assistant',
+      'nav.search': 'Search',
+      'nav.maps': 'Maps',
+      'nav.kiwix': 'Kiwix',
+      'topbar.toggleSidebar': 'Toggle sidebar',
+      'topbar.toggleSidebarTitle': 'Show or hide sidebar',
+      'topbar.agents': 'Agents / API',
+      'topbar.agentsTitle': 'Connect local agents and IDEs (OpenAI-compatible API)',
+      'topbar.export': 'Export',
+      'topbar.exportTitle': 'Export current conversation to Markdown (.md)',
+      'topbar.lan': 'Share LAN',
+      'topbar.lanTitle': 'Share access on local network with QR code and PIN',
+      'lang.aria': 'Language',
+      'spectre.label': 'Spectre Mode',
+      'spectre.tooltip': 'Zero-trace incognito session: no browser storage writes and immediate RAM purge',
+      'spectre.purge': 'Purge / Clear',
+      'spectre.purgeTitle': 'Immediately wipe chat, input buffer, and ephemeral RAM documents',
+      'spectre.banner': 'Spectre Mode active · zero browser storage writes · instant RAM purge on clear or close',
+      'model.selecting': 'Selecting model...',
+      'model.dropdownAria': 'Available local models',
+      'model.loading': 'Loading model catalog...',
+      'model.noneStarted': 'Model not started',
+      'model.noModels': 'No models (.gguf)',
+      'model.emptyHint': 'No <code>*.gguf</code> files found in <code>models/</code>. You can still use Document Search without AI.',
+      'model.unavailable': 'Catalog unavailable',
+      'model.switching': 'Switching model...',
+      'model.missingEngine': 'Missing {engine} binary in engines/',
+      'model.noBinary': ' · missing binary',
+      'compat.optimal': 'Optimal',
+      'compat.partial': 'Partial',
+      'compat.incompatible': 'Incompatible',
+      'welcome.subtitle': 'Offline AI & Knowledge Vault',
+      'starter.explore.title': 'Explore indexed documents',
+      'starter.explore.desc': 'Summarize key topics from your local library',
+      'starter.explore.prompt': 'Summarize the key points and main topics indexed in the local library.',
+      'starter.cite.title': 'Cited technical lookup',
+      'starter.cite.desc': 'Find verified references with exact page numbers',
+      'starter.cite.prompt': 'Search the local library for verified references on my topic and cite exact filename and page.',
+      'starter.code.title': 'Code or systems analysis',
+      'starter.code.desc': 'Review code snippets or diagnose an error',
+      'starter.code.prompt': 'Help me review a code snippet or diagnose a system issue step by step.',
+      'starter.offline.title': 'Offline mode ready',
+      'starter.offline.desc': 'Inspect detected hardware and local models',
+      'composer.clearRam': 'Clear RAM',
+      'composer.clearRamTitle': 'Remove ephemeral documents from RAM',
+      'composer.attachedImage': 'Attached image',
+      'composer.removeImage': 'Remove image',
+      'composer.placeholder': 'Ask locally or drop PDF, MD, TXT files into RAM...',
+      'composer.attachDocTitle': 'Load ephemeral document into RAM (.pdf, .md, .txt · max 25 MiB, zero USB writes)',
+      'composer.attachDocAria': 'Load document into RAM',
+      'composer.attachImageTitle': 'Attach image (max 5 MiB)',
+      'composer.attachImageAria': 'Attach image',
+      'composer.profileAria': 'Response mode',
+      'composer.rag': 'Library',
+      'composer.ragTitle': 'Inject verified snippets from the local SQLite library',
+      'composer.stop': 'Stop generation',
+      'composer.send': 'Send message',
+      'profile.strict_rag': 'Documental (RAG)',
+      'profile.code_engineer': 'Technical & Code',
+      'profile.field_medical': 'Field Medical',
+      'profile.free_technical': 'Free Assistant',
+      'msg.copy': 'Copy',
+      'msg.copyCode': 'Copy code',
+      'msg.copied': 'Copied',
+      'msg.copyErr': 'Error',
+      'msg.edit': 'Edit',
+      'msg.saveResend': 'Save & Send',
+      'msg.cancel': 'Cancel',
+      'msg.regenerate': 'Regenerate',
+      'msg.thinking': 'Querying local environment...',
+      'msg.queue': 'Queued for inference (#{pos})...',
+      'msg.consulting': 'Consulting {count} snippet(s)...',
+      'msg.consulted': '{count} snippet(s) consulted',
+      'msg.stopped': '*[Generation stopped]*',
+      'msg.noReply': 'No response from the local engine.',
+      'msg.defaultImagePrompt': 'Analyze this image.',
+      'msg.sessionTag': '[Session] ',
+      'msg.errLocal': 'Local communication error: {msg}',
+      'msg.errEngine': 'Error reported by the local engine.',
+      'msg.newQueryTitle': 'New query',
+      'msg.fallbackTitle': 'Local query',
+      'search.title': 'Document Search',
+      'search.subtitle': 'Instant lookup across the local SQLite index without requiring a language model.',
+      'search.placeholder': 'Search local manuals and documents...',
+      'search.modeAria': 'Search engine',
+      'search.hybrid': 'Hybrid FTS5 + Vector',
+      'search.fts': 'Exact FTS5',
+      'search.limitAria': 'Result limit',
+      'search.submit': 'Search',
+      'search.empty': 'Enter keywords to explore indexed snippets and open the original PDF page.',
+      'search.searching': 'Searching local library...',
+      'search.noHits': 'No matches found for ',
+      'maps.title': 'Offline Maps PMTiles',
+      'maps.fileAria': 'Active PMTiles archive',
+      'maps.zoomOut': 'Zoom out',
+      'maps.zoomIn': 'Zoom in',
+      'maps.center': 'Center',
+      'maps.centerTitle': 'Center on map bounds',
+      'maps.refreshTitle': 'Rescan maps/ directory',
+      'maps.emptyTitle': 'Single-File Offline Maps (.pmtiles)',
+      'maps.emptyDesc': 'No .pmtiles archives were found inside the portable maps/ folder. Ark serves regional or global maps read-only directly from USB using HTTP Range requests without loading the full archive into RAM.',
+      'maps.step1Title': 'Copy a regional .pmtiles (v3) archive',
+      'maps.step1Desc': 'Place any raster (PNG, JPEG, WebP) or vector (MVT) archive inside <usb>/maps/region.pmtiles.',
+      'maps.step2Title': 'Instant partial reads (0 % external network)',
+      'maps.step2Desc': 'Click Refresh to read the PMTiles v3 header and explore locally with pan and zoom.',
+      'maps.canvasAria': 'Interactive offline map canvas',
+      'maps.vectorNotice': 'Vector MVT archive · Offline Hilbert coverage, coordinates, and tile size inspector',
+      'kiwix.title': 'Kiwix Encyclopedia',
+      'kiwix.label': 'Local ZIM encyclopedia',
+      'kiwix.filesCount': '{count} local ZIM archive(s)',
+      'kiwix.reload': 'Reload',
+      'kiwix.openTab': 'Open in tab',
+      'kiwix.frameTitle': 'Local Kiwix encyclopedia',
+      'common.refresh': 'Refresh',
+      'common.close': 'Close',
+      'common.copy': 'Copy',
+      'sys.title': 'System & Hardware',
+      'sys.sub': 'Local diagnostics, execution plan, and real-time telemetry',
+      'sys.hwBlock': 'Detected Hardware',
+      'sys.ram': 'Available / Total RAM',
+      'sys.cpu': 'CPU (Physical / Logical)',
+      'sys.simd': 'SIMD / Graphics',
+      'sys.engineBlock': 'Engine & Inference',
+      'sys.engineStatus': 'Engine Status',
+      'sys.tier': 'Tier / Backend',
+      'sys.model': 'Active Model',
+      'sys.params': 'Parameters',
+      'sys.ragBlock': 'SQLite Library',
+      'sys.ragStatus': 'Index Status',
+      'sys.ragMode': 'Search Mode',
+      'sys.ragFile': 'File',
+      'sys.telemetryBlock': 'Session Telemetry',
+      'sys.speed': 'Speed',
+      'sys.network': 'Runtime Network',
+      'sys.networkVal': '127.0.0.1 (0 % external)',
+      'sys.openLan': 'LAN Access & QR Code',
+      'sys.noGpu': 'No dedicated GPU',
+      'sys.standard': 'Standard',
+      'sys.engineRunning': 'Running (127.0.0.1)',
+      'sys.engineMissing': 'Missing assets',
+      'sys.engineError': 'Error',
+      'sys.ragRo': 'Read-only ({ver})',
+      'sys.ragHybrid': 'Hybrid RRF + FTS5',
+      'sys.ragFts': 'Lexical FTS5',
+      'sys.ragMissing': 'Database missing',
+      'sys.ragNoIndex': 'No index',
+      'sys.kiwixActive': '{count} active ZIM(s)',
+      'sys.kiwixNone': 'Not configured',
+      'sys.hwSearchOnly': 'Search Mode · No LLM',
+      'sys.hwEngineErr': 'Engine error',
+      'sys.hwOffline': 'No local connection',
+      'sys.bannerMissing': 'No LLM engine or model is active on this media. Document Search without AI is available.',
+      'sys.goSearch': 'Open Search',
+      'bench.title': 'Offline Local Benchmark (Read-Only)',
+      'bench.sub': 'Measures sequential media read speed and hybrid SQLite FTS5 + Vector latency',
+      'bench.run': 'Run benchmark',
+      'bench.measuring': 'Measuring...',
+      'bench.seqRead': 'Sequential read',
+      'bench.notRun': 'Not run yet',
+      'bench.ragLatency': 'Hybrid RAG query',
+      'bench.avgSearch': 'Average per search',
+      'bench.reading': 'Reading sequentially...',
+      'bench.querying': 'Running hybrid queries...',
+      'agents.title': 'Connect Agents & IDEs (Local OpenAI API)',
+      'agents.sub': 'Compatible with Cline, Continue, OpenCode, and OpenAI clients with zero external traffic',
+      'agents.copyUrl': 'Copy URL',
+      'agents.tabsAria': 'Client configuration',
+      'lan.title': 'Local Network Access',
+      'lan.sub': 'Scan the QR code from devices on the same Wi-Fi without Internet',
+      'lan.qrAria': 'LAN connection QR code',
+      'lan.address': 'Local address',
+      'lan.pin': 'Access PIN',
+      'lan.noIp': 'Local IP not detected',
+      'lan.qrLocked': 'QR available after unlocking',
+      'lan.noPin': 'NO PIN (--no-auth)',
+      'lan.noPinNote': 'Open access on the local network.',
+      'lan.pinNote': 'Share this PIN only with trusted devices on your local network.',
+      'lan.protected': 'PROTECTED',
+      'lan.protectedNote': 'The 6-digit PIN is shown only on the host machine.',
+      'pin.title': 'Protected Access',
+      'pin.sub': 'Enter the 6-digit PIN displayed on the host machine',
+      'pin.submit': 'Unlock',
+      'pin.wrong': 'Incorrect PIN.',
+      'export.header': '# Ark Conversation',
+      'export.date': 'Date',
+      'export.model': 'Model',
+      'export.mode': 'Mode',
+      'export.rag': 'RAG Library',
+      'export.on': 'Enabled',
+      'export.off': 'Disabled',
+      'export.user': 'Operator',
+      'export.sources': 'Sources consulted:'
+    },
+    es: {
+      'page.title': 'Ark · Estación de conocimiento e IA local',
+      'sidebar.aria': 'Navegación e historial',
+      'sidebar.newChat': 'Nueva conversación',
+      'sidebar.modeAria': 'Modo de trabajo',
+      'sidebar.recent': 'Recientes',
+      'sidebar.clear': 'Limpiar',
+      'sidebar.clearTitle': 'Borrar todo el historial local',
+      'sidebar.historyAria': 'Conversaciones recientes',
+      'sidebar.empty': 'Sin conversaciones guardadas',
+      'sidebar.hwTitle': 'Ver estado de hardware, telemetría y red local',
+      'sidebar.probing': 'Inspeccionando sistema...',
+      'sidebar.spectreNotice': 'Spectre Mode está activo. El historial está desactivado y no se guarda nada en el navegador.',
+      'sidebar.renameTitle': 'Renombrar conversación',
+      'sidebar.exportTitle': 'Exportar conversación (.md)',
+      'sidebar.deleteTitle': 'Eliminar conversación',
+      'nav.chat': 'Asistente IA',
+      'nav.search': 'Búsqueda',
+      'nav.maps': 'Mapas',
+      'nav.kiwix': 'Kiwix',
+      'topbar.toggleSidebar': 'Alternar barra lateral',
+      'topbar.toggleSidebarTitle': 'Mostrar u ocultar barra lateral',
+      'topbar.agents': 'Agentes / API',
+      'topbar.agentsTitle': 'Conectar agentes locales e IDEs (API OpenAI compatible)',
+      'topbar.export': 'Exportar',
+      'topbar.exportTitle': 'Exportar conversación actual a Markdown (.md)',
+      'topbar.lan': 'Compartir LAN',
+      'topbar.lanTitle': 'Compartir acceso en red local mediante QR y PIN',
+      'lang.aria': 'Idioma',
+      'spectre.label': 'Spectre Mode',
+      'spectre.tooltip': 'Sesión incógnito rastros cero: sin escrituras en almacenamiento y purga inmediata de RAM',
+      'spectre.purge': 'Purgar / Limpiar',
+      'spectre.purgeTitle': 'Borrar al instante chat, buffer de entrada y documentos efímeros en RAM',
+      'spectre.banner': 'Spectre Mode activo · 0 escrituras en el navegador · purga instantánea en RAM al limpiar o cerrar',
+      'model.selecting': 'Seleccionando modelo...',
+      'model.dropdownAria': 'Modelos locales disponibles',
+      'model.loading': 'Cargando catálogo de modelos...',
+      'model.noneStarted': 'Modelo no iniciado',
+      'model.noModels': 'Sin modelos (.gguf)',
+      'model.emptyHint': 'No se detectaron archivos <code>*.gguf</code> en <code>models/</code>. Podés usar Búsqueda Documental sin IA.',
+      'model.unavailable': 'Catálogo no disponible',
+      'model.switching': 'Cambiando modelo...',
+      'model.missingEngine': 'Falta binario de {engine} en engines/',
+      'model.noBinary': ' · sin binario',
+      'compat.optimal': 'Óptimo',
+      'compat.partial': 'Parcial',
+      'compat.incompatible': 'Incompatible',
+      'welcome.subtitle': 'Estación de conocimiento e IA local',
+      'starter.explore.title': 'Explorar documentos indexados',
+      'starter.explore.desc': 'Resumir los puntos clave de la biblioteca local',
+      'starter.explore.prompt': 'Resumí los puntos clave y temas principales indexados en la biblioteca local.',
+      'starter.cite.title': 'Consulta técnica con citas',
+      'starter.cite.desc': 'Buscar referencias específicas con página exacta',
+      'starter.cite.prompt': 'Buscá en la biblioteca local referencias verificadas sobre el tema que necesito consultar y citá archivo y página exacta.',
+      'starter.code.title': 'Análisis de código o sistemas',
+      'starter.code.desc': 'Revisar un fragmento de código o diagnosticar un error',
+      'starter.code.prompt': 'Necesito analizar un fragmento de código o diagnosticar un fallo de sistema paso a paso.',
+      'starter.offline.title': 'Modo sin conexión listo',
+      'starter.offline.desc': 'Consultar el estado del hardware y modelos locales',
+      'composer.clearRam': 'Limpiar RAM',
+      'composer.clearRamTitle': 'Eliminar documentos efímeros de la memoria RAM',
+      'composer.attachedImage': 'Imagen adjunta',
+      'composer.removeImage': 'Quitar imagen',
+      'composer.placeholder': 'Escribí una consulta local o arrastrá PDF, MD, TXT en RAM...',
+      'composer.attachDocTitle': 'Cargar documento efímero en RAM (.pdf, .md, .txt · máx. 25 MB, sin escribir en USB)',
+      'composer.attachDocAria': 'Cargar documento en RAM',
+      'composer.attachImageTitle': 'Adjuntar imagen (máx. 5 MiB)',
+      'composer.attachImageAria': 'Adjuntar imagen',
+      'composer.profileAria': 'Modo de respuesta',
+      'composer.rag': 'Biblioteca',
+      'composer.ragTitle': 'Inyectar fragmentos verificados de la biblioteca SQLite local',
+      'composer.stop': 'Detener generación',
+      'composer.send': 'Enviar consulta',
+      'profile.strict_rag': 'Documental (RAG)',
+      'profile.code_engineer': 'Técnico y Código',
+      'profile.field_medical': 'Consulta Médica',
+      'profile.free_technical': 'Asistente Libre',
+      'msg.copy': 'Copiar',
+      'msg.copyCode': 'Copiar código',
+      'msg.copied': 'Copiado',
+      'msg.copyErr': 'Error',
+      'msg.edit': 'Editar',
+      'msg.saveResend': 'Guardar y reenviar',
+      'msg.cancel': 'Cancelar',
+      'msg.regenerate': 'Regenerar',
+      'msg.thinking': 'Consultando entorno local...',
+      'msg.queue': 'En cola de inferencia (#{pos})...',
+      'msg.consulting': 'Consultando {count} fragmentos...',
+      'msg.consulted': '{count} fragmentos consultados',
+      'msg.stopped': '*[Generación detenida]*',
+      'msg.noReply': 'Sin respuesta del motor local.',
+      'msg.defaultImagePrompt': 'Analizá esta imagen.',
+      'msg.sessionTag': '[Sesión] ',
+      'msg.errLocal': 'Error de comunicación local: {msg}',
+      'msg.errEngine': 'Error reportado por el motor local.',
+      'msg.newQueryTitle': 'Nueva consulta',
+      'msg.fallbackTitle': 'Consulta local',
+      'search.title': 'Búsqueda Documental',
+      'search.subtitle': 'Consulta instantánea sobre el índice local SQLite sin requerir modelo de lenguaje.',
+      'search.placeholder': 'Buscar en manuales y documentos locales...',
+      'search.modeAria': 'Motor de búsqueda',
+      'search.hybrid': 'Híbrido FTS5 + Vector',
+      'search.fts': 'Exacto FTS5',
+      'search.limitAria': 'Cantidad de resultados',
+      'search.submit': 'Buscar',
+      'search.empty': 'Ingresá términos clave para explorar fragmentos indexados y abrir su página original en PDF.',
+      'search.searching': 'Buscando en la biblioteca local...',
+      'search.noHits': 'Sin coincidencias para ',
+      'maps.title': 'Mapas offline PMTiles',
+      'maps.fileAria': 'Archivo PMTiles activo',
+      'maps.zoomOut': 'Alejar',
+      'maps.zoomIn': 'Acercar',
+      'maps.center': 'Centrar',
+      'maps.centerTitle': 'Centrar en los límites del mapa',
+      'maps.refreshTitle': 'Reescanear carpeta maps/',
+      'maps.emptyTitle': 'Mapas Offline en Archivo Único (.pmtiles)',
+      'maps.emptyDesc': 'No se detectaron archivos .pmtiles dentro de la carpeta maps/ del medio portable. Ark sirve mapas regionales o planetarios directamente desde USB en modo solo lectura mediante peticiones HTTP Range sin cargar el archivo completo en RAM.',
+      'maps.step1Title': 'Copiá un archivo regional .pmtiles (v3)',
+      'maps.step1Desc': 'Ubicá cualquier archivo raster (PNG, JPEG, WebP) o vectorial (MVT) en <usb>/maps/region.pmtiles.',
+      'maps.step2Title': 'Lectura parcial instantánea (0 % red externa)',
+      'maps.step2Desc': 'Presioná Actualizar para leer el encabezado PMTiles v3 y explorar el mapa con desplazamiento y zoom local.',
+      'maps.canvasAria': 'Lienzo interactivo de mapa offline',
+      'maps.vectorNotice': 'Archivo vectorial MVT · Inspector offline de cobertura Hilbert, coordenadas y tamaño por tesela',
+      'kiwix.title': 'Enciclopedia Kiwix',
+      'kiwix.label': 'Enciclopedia ZIM local',
+      'kiwix.filesCount': '{count} archivo(s) ZIM locales',
+      'kiwix.reload': 'Recargar',
+      'kiwix.openTab': 'Abrir en pestaña',
+      'kiwix.frameTitle': 'Enciclopedia local Kiwix',
+      'common.refresh': 'Actualizar',
+      'common.close': 'Cerrar',
+      'common.copy': 'Copiar',
+      'sys.title': 'Sistema y Hardware',
+      'sys.sub': 'Diagnóstico local, plan de ejecución y telemetría en tiempo real',
+      'sys.hwBlock': 'Hardware Detectado',
+      'sys.ram': 'RAM Disponible / Total',
+      'sys.cpu': 'CPU (Físicos / Lógicos)',
+      'sys.simd': 'SIMD / Gráficos',
+      'sys.engineBlock': 'Motor e Inferencia',
+      'sys.engineStatus': 'Estado Motor',
+      'sys.tier': 'Tier / Backend',
+      'sys.model': 'Modelo Activo',
+      'sys.params': 'Parámetros',
+      'sys.ragBlock': 'Biblioteca SQLite',
+      'sys.ragStatus': 'Estado Índice',
+      'sys.ragMode': 'Modo Búsqueda',
+      'sys.ragFile': 'Archivo',
+      'sys.telemetryBlock': 'Telemetría Sesión',
+      'sys.speed': 'Velocidad',
+      'sys.network': 'Red en Runtime',
+      'sys.networkVal': '127.0.0.1 (0 % externa)',
+      'sys.openLan': 'Red LAN y Código QR',
+      'sys.noGpu': 'Sin GPU dedicada',
+      'sys.standard': 'Estándar',
+      'sys.engineRunning': 'Activo (127.0.0.1)',
+      'sys.engineMissing': 'Sin activos',
+      'sys.engineError': 'Error',
+      'sys.ragRo': 'Solo lectura ({ver})',
+      'sys.ragHybrid': 'Híbrido RRF + FTS5',
+      'sys.ragFts': 'Léxico FTS5',
+      'sys.ragMissing': 'Base ausente',
+      'sys.ragNoIndex': 'Sin índice',
+      'sys.kiwixActive': '{count} ZIM activos',
+      'sys.kiwixNone': 'No configurado',
+      'sys.hwSearchOnly': 'Modo Búsqueda · Sin LLM',
+      'sys.hwEngineErr': 'Motor con error',
+      'sys.hwOffline': 'Sin conexión local',
+      'sys.bannerMissing': 'No hay un motor o modelo LLM activo en el medio. La búsqueda documental sin IA está disponible.',
+      'sys.goSearch': 'Ir a Búsqueda',
+      'bench.title': 'Benchmark Local Offline (Solo Lectura)',
+      'bench.sub': 'Mide lectura secuencial del medio y latencia híbrida SQLite FTS5 + Vector',
+      'bench.run': 'Ejecutar benchmark',
+      'bench.measuring': 'Midiendo...',
+      'bench.seqRead': 'Lectura secuencial',
+      'bench.notRun': 'Sin ejecutar',
+      'bench.ragLatency': 'Consulta híbrida RAG',
+      'bench.avgSearch': 'Promedio por búsqueda',
+      'bench.reading': 'Leyendo secuencialmente...',
+      'bench.querying': 'Ejecutando consultas híbridas...',
+      'agents.title': 'Conectar Agentes e IDEs (API OpenAI Local)',
+      'agents.sub': 'Compatible con Cline, Continue, OpenCode y clientes OpenAI sin tráfico externo',
+      'agents.copyUrl': 'Copiar URL',
+      'agents.tabsAria': 'Configuración por cliente',
+      'lan.title': 'Acceso en Red Local',
+      'lan.sub': 'Escaneá el código QR desde dispositivos en la misma red Wi-Fi sin Internet',
+      'lan.qrAria': 'Código QR de conexión LAN',
+      'lan.address': 'Dirección local',
+      'lan.pin': 'PIN de acceso',
+      'lan.noIp': 'IP local no detectada',
+      'lan.qrLocked': 'QR disponible tras desbloquear',
+      'lan.noPin': 'SIN PIN (--no-auth)',
+      'lan.noPinNote': 'Acceso abierto en la red local.',
+      'lan.pinNote': 'Compartí este PIN únicamente con dispositivos de confianza en tu red local.',
+      'lan.protected': 'PROTEGIDO',
+      'lan.protectedNote': 'El PIN de 6 dígitos solo se muestra en la pantalla del equipo anfitrión.',
+      'pin.title': 'Acceso Protegido',
+      'pin.sub': 'Ingresá el PIN de 6 dígitos mostrado en el equipo anfitrión',
+      'pin.submit': 'Desbloquear',
+      'pin.wrong': 'PIN incorrecto.',
+      'export.header': '# Conversación Ark',
+      'export.date': 'Fecha',
+      'export.model': 'Modelo',
+      'export.mode': 'Modo',
+      'export.rag': 'Biblioteca RAG',
+      'export.on': 'Activa',
+      'export.off': 'Desactivada',
+      'export.user': 'Operador',
+      'export.sources': 'Fuentes consultadas:'
+    }
+  };
+
+  let currentLang = 'en';
+  let spectreMode = false;
+  let editingMessageIdx = null;
+  let renamingConvId = null;
 
   let conversations = [];
   let activeConversationId = null;
@@ -22,6 +449,17 @@
   let lastStatusData = null;
   let lastTelemetryData = null;
   let lastLanData = null;
+
+  function t(key, vars) {
+    const dict = I18N[currentLang] || I18N.en;
+    let out = dict[key] !== undefined ? dict[key] : (I18N.en[key] !== undefined ? I18N.en[key] : key);
+    if (vars) {
+      Object.keys(vars).forEach(function (k) {
+        out = out.replace(new RegExp('\\{' + k + '\\}', 'g'), String(vars[k]));
+      });
+    }
+    return out;
+  }
 
   const appShell = document.getElementById('app-shell');
   const sidebarBackdrop = document.getElementById('sidebar-backdrop');
@@ -45,6 +483,12 @@
   const modelPickerName = document.getElementById('model-picker-name');
   const modelPickerEngine = document.getElementById('model-picker-engine');
   const modelDropdown = document.getElementById('model-dropdown');
+
+  const spectreToggleBtn = document.getElementById('spectre-toggle-btn');
+  const spectrePurgeBtn = document.getElementById('spectre-purge-btn');
+  const spectreBanner = document.getElementById('spectre-banner');
+  const langEnBtn = document.getElementById('lang-en-btn');
+  const langEsBtn = document.getElementById('lang-es-btn');
 
   const openAgentsBtn = document.getElementById('open-agents-btn');
   const exportMdBtn = document.getElementById('export-md-btn');
@@ -224,7 +668,7 @@
     const finish = function (ok) {
       if (!buttonEl) return;
       const prev = buttonEl.textContent;
-      buttonEl.textContent = ok ? 'Copiado' : 'Error';
+      buttonEl.textContent = ok ? t('msg.copied') : t('msg.copyErr');
       setTimeout(function () { buttonEl.textContent = prev; }, 1400);
     };
 
@@ -296,7 +740,7 @@
           '<div class="code-block">' +
             '<div class="code-block-header">' +
               '<span>' + escapeHtml(lang) + '</span>' +
-              '<button type="button" class="code-copy-btn">Copiar</button>' +
+              '<button type="button" class="code-copy-btn">' + escapeHtml(t('msg.copyCode')) + '</button>' +
             '</div>' +
             '<pre><code>' + escapeHtml(rawCode) + '</code></pre>' +
           '</div>'
@@ -419,8 +863,71 @@
     });
   }
 
-  // Historial de conversaciones (localStorage)
+  // Historial de conversaciones (localStorage, desactivado completamente en Spectre Mode)
+  function loadLanguagePreference() {
+    try {
+      const saved = window.localStorage.getItem(LANG_KEY);
+      if (saved === 'en' || saved === 'es') {
+        currentLang = saved;
+      } else {
+        currentLang = 'en';
+      }
+    } catch (_) {
+      currentLang = 'en';
+    }
+  }
+
+  function applyLanguage(lang, persist) {
+    currentLang = lang === 'es' ? 'es' : 'en';
+    document.documentElement.lang = currentLang;
+    document.title = t('page.title');
+
+    langEnBtn.classList.toggle('active', currentLang === 'en');
+    langEsBtn.classList.toggle('active', currentLang === 'es');
+
+    document.querySelectorAll('[data-i18n]').forEach(function (el) {
+      const key = el.getAttribute('data-i18n');
+      if (key) el.textContent = t(key);
+    });
+    document.querySelectorAll('[data-i18n-placeholder]').forEach(function (el) {
+      const key = el.getAttribute('data-i18n-placeholder');
+      if (key) el.setAttribute('placeholder', t(key));
+    });
+    document.querySelectorAll('[data-i18n-title]').forEach(function (el) {
+      const key = el.getAttribute('data-i18n-title');
+      if (key) el.setAttribute('title', t(key));
+    });
+    document.querySelectorAll('[data-i18n-aria]').forEach(function (el) {
+      const key = el.getAttribute('data-i18n-aria');
+      if (key) el.setAttribute('aria-label', t(key));
+    });
+    document.querySelectorAll('[data-i18n-alt]').forEach(function (el) {
+      const key = el.getAttribute('data-i18n-alt');
+      if (key) el.setAttribute('alt', t(key));
+    });
+    document.querySelectorAll('.starter-card[data-starter-key]').forEach(function (card) {
+      const k = card.getAttribute('data-starter-key');
+      card.setAttribute('data-prompt', t('starter.' + k + '.prompt'));
+    });
+
+    if (persist && !spectreMode) {
+      try {
+        window.localStorage.setItem(LANG_KEY, currentLang);
+      } catch (_) {}
+    }
+
+    renderHistorySidebar();
+    renderConversationMessages();
+    renderSessionDocsBar();
+    renderSystemModalData();
+    renderSystemModalTelemetry();
+    renderIdeAgentPanel();
+    if (lastLanData) renderLanModalFromCache();
+    loadModels();
+  }
+
   function loadConversationsFromStorage() {
+    if (spectreMode) return;
     try {
       const raw = window.localStorage.getItem(CONVERSATIONS_KEY);
       if (!raw) return;
@@ -436,11 +943,13 @@
   }
 
   function saveConversationsToStorage() {
+    if (spectreMode) return;
     try {
       const serializable = conversations.slice(0, MAX_CONVERSATIONS).map(function (c) {
         return {
           id: c.id,
           title: c.title,
+          customTitle: Boolean(c.customTitle),
           updatedAt: c.updatedAt,
           profile: c.profile,
           useRag: c.useRag,
@@ -462,20 +971,26 @@
   }
 
   function upsertCurrentConversation() {
-    if (activeMessages.length === 0) return;
+    if (spectreMode || activeMessages.length === 0) {
+      updateExportButtonVisibility();
+      return;
+    }
 
     const firstUserMsg = activeMessages.find(function (m) { return m.role === 'user'; });
-    const rawTitle = firstUserMsg ? firstUserMsg.content : 'Nueva consulta';
-    const title = rawTitle.replace(/\s+/g, ' ').trim().slice(0, 48) || 'Consulta local';
+    const rawTitle = firstUserMsg ? firstUserMsg.content : t('msg.newQueryTitle');
+    const generatedTitle = rawTitle.replace(/\s+/g, ' ').trim().slice(0, 48) || t('msg.fallbackTitle');
 
     if (!activeConversationId) {
       activeConversationId = 'conv_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
     }
 
     const existingIdx = conversations.findIndex(function (c) { return c.id === activeConversationId; });
+    const existing = existingIdx !== -1 ? conversations[existingIdx] : null;
+    const preserveTitle = existing && existing.customTitle;
     const record = {
       id: activeConversationId,
-      title: title,
+      title: preserveTitle ? existing.title : generatedTitle,
+      customTitle: Boolean(preserveTitle),
       updatedAt: Date.now(),
       profile: promptProfileSelect.value,
       useRag: useRagCheckbox.checked,
@@ -495,18 +1010,104 @@
     updateExportButtonVisibility();
   }
 
+  function purgeSpectreSession(clearServerRam) {
+    if (activeAbortController) {
+      activeAbortController.abort();
+      activeAbortController = null;
+    }
+    activeConversationId = null;
+    activeMessages = [];
+    editingMessageIdx = null;
+    renamingConvId = null;
+    promptInput.value = '';
+    autoResizeTextarea();
+    clearPendingImage();
+    sessionDocs = [];
+    renderSessionDocsBar();
+    messagesEl.innerHTML = '';
+    renderConversationMessages();
+    renderHistorySidebar();
+    updateExportButtonVisibility();
+    if (clearServerRam) {
+      clearSessionDocs();
+    }
+  }
+
+  function setSpectreMode(enabled) {
+    const next = Boolean(enabled);
+    if (next === spectreMode) return;
+    spectreMode = next;
+    appShell.classList.toggle('spectre-active', spectreMode);
+    spectreToggleBtn.classList.toggle('active', spectreMode);
+    spectreToggleBtn.setAttribute('aria-pressed', spectreMode ? 'true' : 'false');
+    spectrePurgeBtn.classList.toggle('hidden', !spectreMode);
+    spectreBanner.classList.toggle('hidden', !spectreMode);
+
+    if (spectreMode) {
+      // Enter clean ephemeral slate without touching saved localStorage history
+      purgeSpectreSession(false);
+    } else {
+      // Leaving Spectre Mode purges ephemeral RAM & DOM traces immediately
+      purgeSpectreSession(true);
+      loadConversationsFromStorage();
+      renderHistorySidebar();
+    }
+    switchView('chat', true);
+  }
+
   function renderHistorySidebar() {
     historyListEl.innerHTML = '';
-    clearHistoryBtn.classList.toggle('hidden', conversations.length === 0);
+    clearHistoryBtn.classList.toggle('hidden', spectreMode || conversations.length === 0);
+
+    if (spectreMode) {
+      const notice = document.createElement('div');
+      notice.className = 'spectre-sidebar-notice';
+      notice.textContent = t('sidebar.spectreNotice');
+      historyListEl.appendChild(notice);
+      return;
+    }
 
     if (conversations.length === 0) {
-      historyListEl.innerHTML = '<div class="history-empty">Sin conversaciones guardadas</div>';
+      historyListEl.innerHTML = '<div class="history-empty">' + escapeHtml(t('sidebar.empty')) + '</div>';
       return;
     }
 
     conversations.forEach(function (conv) {
       const row = document.createElement('div');
       row.className = 'history-item' + (conv.id === activeConversationId ? ' active' : '');
+
+      if (renamingConvId === conv.id) {
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.className = 'history-rename-input';
+        input.value = conv.title;
+        input.maxLength = 80;
+        const commitRename = function () {
+          const nextTitle = input.value.trim();
+          if (nextTitle) {
+            conv.title = nextTitle;
+            conv.customTitle = true;
+            saveConversationsToStorage();
+          }
+          renamingConvId = null;
+          renderHistorySidebar();
+        };
+        input.addEventListener('keydown', function (ev) {
+          if (ev.key === 'Enter') {
+            ev.preventDefault();
+            commitRename();
+          } else if (ev.key === 'Escape') {
+            ev.preventDefault();
+            renamingConvId = null;
+            renderHistorySidebar();
+          }
+        });
+        input.addEventListener('blur', commitRename);
+        row.appendChild(input);
+        historyListEl.appendChild(row);
+        setTimeout(function () { input.focus(); input.select(); }, 10);
+        return;
+      }
 
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -517,23 +1118,51 @@
         loadConversation(conv.id);
       });
 
+      const actions = document.createElement('div');
+      actions.className = 'history-item-actions';
+
+      const renameBtn = document.createElement('button');
+      renameBtn.type = 'button';
+      renameBtn.className = 'history-icon-btn';
+      renameBtn.textContent = '✎';
+      renameBtn.title = t('sidebar.renameTitle');
+      renameBtn.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        renamingConvId = conv.id;
+        renderHistorySidebar();
+      });
+
+      const expBtn = document.createElement('button');
+      expBtn.type = 'button';
+      expBtn.className = 'history-icon-btn';
+      expBtn.textContent = '↓';
+      expBtn.title = t('sidebar.exportTitle');
+      expBtn.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        exportConversationMarkdown(conv.messages, conv.profile, conv.useRag, conv.title);
+      });
+
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
-      delBtn.className = 'history-del-btn';
+      delBtn.className = 'history-icon-btn';
       delBtn.textContent = '×';
-      delBtn.title = 'Eliminar conversación';
+      delBtn.title = t('sidebar.deleteTitle');
       delBtn.addEventListener('click', function (ev) {
         ev.stopPropagation();
         deleteConversation(conv.id);
       });
 
+      actions.appendChild(renameBtn);
+      actions.appendChild(expBtn);
+      actions.appendChild(delBtn);
       row.appendChild(btn);
-      row.appendChild(delBtn);
+      row.appendChild(actions);
       historyListEl.appendChild(row);
     });
   }
 
   function loadConversation(convId) {
+    if (spectreMode) return;
     const found = conversations.find(function (c) { return c.id === convId; });
     if (!found) return;
     if (activeAbortController) {
@@ -541,6 +1170,7 @@
     }
 
     activeConversationId = found.id;
+    editingMessageIdx = null;
     activeMessages = found.messages.map(function (m) {
       return {
         role: m.role,
@@ -575,10 +1205,17 @@
   }
 
   function startNewConversation() {
+    if (spectreMode) {
+      purgeSpectreSession(true);
+      switchView('chat', true);
+      setTimeout(function () { promptInput.focus(); }, 30);
+      return;
+    }
     if (activeAbortController) {
       activeAbortController.abort();
     }
     activeConversationId = null;
+    editingMessageIdx = null;
     activeMessages = [];
     clearPendingImage();
     renderConversationMessages();
@@ -614,14 +1251,14 @@
       link.target = '_blank';
       link.rel = 'noopener';
       const pageLabel = src.page_number ? (' · p. ' + src.page_number) : '';
-      const prefix = fromSession ? '[Sesión] ' : '';
-      link.textContent = prefix + (src.filename || src.rel_path || 'documento') + pageLabel;
+      const prefix = fromSession ? t('msg.sessionTag') : '';
+      link.textContent = prefix + (src.filename || src.rel_path || 'document') + pageLabel;
       link.title = src.citation || src.rel_path || '';
       container.appendChild(link);
     });
   }
 
-  function createAssistantMessageDom(initialState) {
+  function createAssistantMessageDom(initialState, msgIdx) {
     const row = document.createElement('div');
     row.className = 'msg-row assistant';
 
@@ -639,6 +1276,9 @@
     const citationsEl = document.createElement('div');
     citationsEl.className = 'citations-row hidden';
 
+    const actionsEl = document.createElement('div');
+    actionsEl.className = 'msg-actions';
+
     statusChip.addEventListener('click', function () {
       if (!citationsEl.classList.contains('hidden')) {
         citationsEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -649,6 +1289,7 @@
     row.appendChild(statusChip);
     row.appendChild(bodyEl);
     row.appendChild(citationsEl);
+    row.appendChild(actionsEl);
 
     if (initialState && initialState.isError) {
       bodyEl.className = 'msg-error-box';
@@ -660,10 +1301,33 @@
     if (initialState && Array.isArray(initialState.sources) && initialState.sources.length > 0) {
       renderCitationsRow(citationsEl, initialState.sources);
       statusChip.classList.remove('hidden');
-      statusChip.textContent = initialState.sources.length + ' fragmentos consultados';
+      statusChip.textContent = t('msg.consulted', { count: initialState.sources.length });
     }
 
-    return { row: row, statusChip: statusChip, bodyEl: bodyEl, citationsEl: citationsEl };
+    if (initialState && typeof msgIdx === 'number') {
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'msg-action-btn';
+      copyBtn.textContent = t('msg.copy');
+      copyBtn.addEventListener('click', function () {
+        copyToClipboard(initialState.content || '', copyBtn);
+      });
+      actionsEl.appendChild(copyBtn);
+
+      const isLastAssistant = msgIdx === activeMessages.length - 1;
+      if (isLastAssistant && !activeAbortController) {
+        const regenBtn = document.createElement('button');
+        regenBtn.type = 'button';
+        regenBtn.className = 'msg-action-btn';
+        regenBtn.textContent = t('msg.regenerate');
+        regenBtn.addEventListener('click', function () {
+          regenerateLastAssistantReply();
+        });
+        actionsEl.appendChild(regenBtn);
+      }
+    }
+
+    return { row: row, statusChip: statusChip, bodyEl: bodyEl, citationsEl: citationsEl, actionsEl: actionsEl };
   }
 
   function renderConversationMessages() {
@@ -674,10 +1338,65 @@
 
     if (!hasMessages) return;
 
-    activeMessages.forEach(function (msg) {
+    activeMessages.forEach(function (msg, idx) {
       if (msg.role === 'user') {
         const row = document.createElement('div');
         row.className = 'msg-row user';
+
+        if (editingMessageIdx === idx) {
+          const editBox = document.createElement('div');
+          editBox.className = 'msg-edit-box';
+
+          const ta = document.createElement('textarea');
+          ta.className = 'msg-edit-textarea';
+          ta.value = msg.content;
+
+          const btnRow = document.createElement('div');
+          btnRow.className = 'msg-edit-actions';
+
+          const cancelBtn = document.createElement('button');
+          cancelBtn.type = 'button';
+          cancelBtn.className = 'msg-edit-cancel-btn';
+          cancelBtn.textContent = t('msg.cancel');
+          cancelBtn.addEventListener('click', function () {
+            editingMessageIdx = null;
+            renderConversationMessages();
+          });
+
+          const saveBtn = document.createElement('button');
+          saveBtn.type = 'button';
+          saveBtn.className = 'msg-edit-save-btn';
+          saveBtn.textContent = t('msg.saveResend');
+          saveBtn.addEventListener('click', function () {
+            const nextText = ta.value.trim();
+            if (!nextText && !msg.imageDataUrl) return;
+            submitEditedUserMessage(idx, nextText);
+          });
+
+          ta.addEventListener('keydown', function (ev) {
+            if (ev.key === 'Escape') {
+              ev.preventDefault();
+              editingMessageIdx = null;
+              renderConversationMessages();
+            } else if ((ev.metaKey || ev.ctrlKey) && ev.key === 'Enter') {
+              ev.preventDefault();
+              const nextText = ta.value.trim();
+              if (nextText || msg.imageDataUrl) {
+                submitEditedUserMessage(idx, nextText);
+              }
+            }
+          });
+
+          btnRow.appendChild(cancelBtn);
+          btnRow.appendChild(saveBtn);
+          editBox.appendChild(ta);
+          editBox.appendChild(btnRow);
+          row.appendChild(editBox);
+          messagesEl.appendChild(row);
+          setTimeout(function () { ta.focus(); }, 10);
+          return;
+        }
+
         const pill = document.createElement('div');
         pill.className = 'msg-user-pill';
         pill.textContent = msg.content;
@@ -685,18 +1404,70 @@
           const img = document.createElement('img');
           img.className = 'msg-user-thumb';
           img.src = msg.imageDataUrl;
-          img.alt = 'Imagen adjunta';
+          img.alt = t('composer.attachedImage');
           pill.appendChild(img);
         }
+
+        const actions = document.createElement('div');
+        actions.className = 'msg-actions';
+
+        const copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'msg-action-btn';
+        copyBtn.textContent = t('msg.copy');
+        copyBtn.addEventListener('click', function () {
+          copyToClipboard(msg.content || '', copyBtn);
+        });
+
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'msg-action-btn';
+        editBtn.textContent = t('msg.edit');
+        editBtn.disabled = Boolean(activeAbortController);
+        editBtn.addEventListener('click', function () {
+          if (activeAbortController) return;
+          editingMessageIdx = idx;
+          renderConversationMessages();
+        });
+
+        actions.appendChild(copyBtn);
+        actions.appendChild(editBtn);
         row.appendChild(pill);
+        row.appendChild(actions);
         messagesEl.appendChild(row);
       } else {
-        const dom = createAssistantMessageDom(msg);
+        const dom = createAssistantMessageDom(msg, idx);
         messagesEl.appendChild(dom.row);
       }
     });
 
     chatScroll.scrollTop = chatScroll.scrollHeight;
+  }
+
+  function submitEditedUserMessage(idx, newText) {
+    if (activeAbortController) {
+      activeAbortController.abort();
+    }
+    const prev = activeMessages[idx];
+    const preservedImg = prev ? (prev.imageDataUrl || null) : null;
+    editingMessageIdx = null;
+    activeMessages = activeMessages.slice(0, idx);
+    sendChatPrompt(newText, preservedImg);
+  }
+
+  function regenerateLastAssistantReply() {
+    if (activeAbortController || activeMessages.length === 0) return;
+    if (activeMessages[activeMessages.length - 1].role === 'assistant') {
+      activeMessages.pop();
+    }
+    const lastUser = activeMessages.slice().reverse().find(function (m) { return m.role === 'user'; });
+    if (!lastUser) {
+      renderConversationMessages();
+      return;
+    }
+    editingMessageIdx = null;
+    renderConversationMessages();
+    streamAssistantReply(lastUser.imageDataUrl || null);
   }
 
   // Composer & Image attachment
@@ -739,37 +1510,24 @@
 
   async function sendChatPrompt(text, imageDataUrl) {
     const cleanText = (text || '').trim();
-    const effectiveText = cleanText || 'Analizá esta imagen.';
+    const effectiveText = cleanText || t('msg.defaultImagePrompt');
 
-    welcomeState.classList.add('hidden');
-    messagesEl.classList.remove('hidden');
-
-    const userMsg = {
+    editingMessageIdx = null;
+    activeMessages.push({
       role: 'user',
       content: effectiveText,
       imageDataUrl: imageDataUrl || null,
       hasImage: Boolean(imageDataUrl)
-    };
-    activeMessages.push(userMsg);
+    });
 
-    const userRow = document.createElement('div');
-    userRow.className = 'msg-row user';
-    const userPill = document.createElement('div');
-    userPill.className = 'msg-user-pill';
-    userPill.textContent = effectiveText;
-    if (imageDataUrl) {
-      const img = document.createElement('img');
-      img.className = 'msg-user-thumb';
-      img.src = imageDataUrl;
-      img.alt = 'Imagen adjunta';
-      userPill.appendChild(img);
-    }
-    userRow.appendChild(userPill);
-    messagesEl.appendChild(userRow);
+    renderConversationMessages();
+    await streamAssistantReply(imageDataUrl || null);
+  }
 
-    const assistantDom = createAssistantMessageDom(null);
+  async function streamAssistantReply(imageDataUrl) {
+    const assistantDom = createAssistantMessageDom(null, null);
     assistantDom.statusChip.classList.remove('hidden');
-    assistantDom.statusChip.innerHTML = '<span class="msg-thinking-dot"></span><span>Consultando entorno local...</span>';
+    assistantDom.statusChip.innerHTML = '<span class="msg-thinking-dot"></span><span>' + escapeHtml(t('msg.thinking')) + '</span>';
     messagesEl.appendChild(assistantDom.row);
     chatScroll.scrollTop = chatScroll.scrollHeight;
 
@@ -805,21 +1563,21 @@
         if (!receivedAnyToken) {
           const pos = typeof payload.position === 'number' ? payload.position : 1;
           assistantDom.statusChip.innerHTML =
-            '<span class="msg-thinking-dot"></span><span>En cola de inferencia (#' + pos + ')...</span>';
+            '<span class="msg-thinking-dot"></span><span>' + escapeHtml(t('msg.queue', { pos: pos })) + '</span>';
         }
       } else if (evt.event === 'sources') {
         if (Array.isArray(payload) && payload.length > 0) {
           capturedSources = payload;
           renderCitationsRow(assistantDom.citationsEl, payload);
           assistantDom.statusChip.innerHTML =
-            '<span class="msg-thinking-dot"></span><span>Consultando ' + payload.length + ' fragmentos...</span>';
+            '<span class="msg-thinking-dot"></span><span>' + escapeHtml(t('msg.consulting', { count: payload.length })) + '</span>';
         }
       } else if (evt.event === 'token') {
         if (typeof payload.content === 'string') {
           if (!receivedAnyToken) {
             receivedAnyToken = true;
             if (capturedSources && capturedSources.length > 0) {
-              assistantDom.statusChip.textContent = capturedSources.length + ' fragmentos consultados';
+              assistantDom.statusChip.textContent = t('msg.consulted', { count: capturedSources.length });
             } else {
               assistantDom.statusChip.classList.add('hidden');
             }
@@ -838,7 +1596,7 @@
         renderSystemModalTelemetry();
       } else if (evt.event === 'error') {
         streamFailed = true;
-        const errMsg = payload.error || 'Error reportado por el motor local.';
+        const errMsg = payload.error || t('msg.errEngine');
         assistantDom.statusChip.classList.add('hidden');
         assistantDom.bodyEl.className = 'msg-error-box';
         assistantDom.bodyEl.textContent = errMsg;
@@ -872,13 +1630,13 @@
       if (res.status === 401) {
         activeMessages.pop();
         renderConversationMessages();
-        showPinOverlay('Ingresá el PIN para consultar desde la red local.');
+        showPinOverlay(t('pin.sub'));
         return;
       }
 
       if (!res.ok || !res.body) {
         const errPayload = await res.json().catch(function () { return {}; });
-        const msg = errPayload.error || ('Error HTTP ' + res.status + ' al conectar con el motor.');
+        const msg = errPayload.error || ('HTTP ' + res.status);
         assistantDom.statusChip.classList.add('hidden');
         assistantDom.bodyEl.className = 'msg-error-box';
         assistantDom.bodyEl.textContent = msg;
@@ -913,21 +1671,17 @@
 
       if (!streamFailed) {
         if (accumulated.length > 0) {
-          renderMarkdownInto(assistantDom.bodyEl, accumulated);
-          if (capturedSources && capturedSources.length > 0) {
-            assistantDom.statusChip.classList.remove('hidden');
-            assistantDom.statusChip.textContent = capturedSources.length + ' fragmentos consultados';
-          } else {
-            assistantDom.statusChip.classList.add('hidden');
-          }
           activeMessages.push({
             role: 'assistant',
             content: accumulated,
             sources: capturedSources
           });
         } else {
-          assistantDom.statusChip.classList.add('hidden');
-          assistantDom.bodyEl.textContent = 'Sin respuesta del motor local.';
+          activeMessages.push({
+            role: 'assistant',
+            content: t('msg.noReply'),
+            sources: capturedSources
+          });
         }
         upsertCurrentConversation();
       }
@@ -935,31 +1689,24 @@
       assistantDom.statusChip.classList.add('hidden');
       if (err && err.name === 'AbortError') {
         if (accumulated.length > 0) {
-          accumulated += '\n\n*[Generación detenida]*';
-          renderMarkdownInto(assistantDom.bodyEl, accumulated);
+          accumulated += '\n\n' + t('msg.stopped');
           activeMessages.push({
             role: 'assistant',
             content: accumulated,
             sources: capturedSources
           });
           upsertCurrentConversation();
-        } else {
-          assistantDom.row.remove();
-          if (activeMessages.length === 1) {
-            activeMessages.pop();
-            renderConversationMessages();
-          }
         }
       } else {
-        const msg = 'Error de comunicación local: ' + err.message;
-        assistantDom.bodyEl.className = 'msg-error-box';
-        assistantDom.bodyEl.textContent = msg;
+        const msg = t('msg.errLocal', { msg: err.message });
         activeMessages.push({ role: 'assistant', content: msg, isError: true });
         upsertCurrentConversation();
       }
     } finally {
       activeAbortController = null;
       setStreamingUi(false);
+      renderConversationMessages();
+      updateExportButtonVisibility();
       chatScroll.scrollTop = chatScroll.scrollHeight;
       loadTelemetry();
     }
@@ -989,7 +1736,7 @@
   async function runDocumentSearch(query, limit, mode) {
     const activeMode = mode === 'fts' ? 'fts' : 'hybrid';
     searchBtn.disabled = true;
-    searchResultsEl.innerHTML = '<div class="search-empty">Buscando en la biblioteca local...</div>';
+    searchResultsEl.innerHTML = '<div class="search-empty">' + escapeHtml(t('search.searching')) + '</div>';
 
     try {
       const params = new URLSearchParams({
@@ -1013,7 +1760,7 @@
       const results = payload.results || [];
       if (results.length === 0) {
         searchResultsEl.innerHTML =
-          '<div class="search-empty">Sin coincidencias para <strong>' + escapeHtml(query) + '</strong>.</div>';
+          '<div class="search-empty">' + escapeHtml(t('search.noHits')) + '<strong>' + escapeHtml(query) + '</strong>.</div>';
         return;
       }
 
@@ -1031,7 +1778,7 @@
         citeLink.href = buildDocUrl(item);
         citeLink.target = '_blank';
         citeLink.rel = 'noopener';
-        const prefix = fromSession ? '[Sesión] ' : '';
+        const prefix = fromSession ? t('msg.sessionTag') : '';
         citeLink.textContent =
           prefix + (item.filename || item.rel_path) + (item.page_number ? (' · p. ' + item.page_number) : '');
 
@@ -1062,9 +1809,9 @@
 
   // Modelos, Estado y Telemetría
   function compatBadgeInfo(compat) {
-    if (compat === 'Optimal') return { cls: 'pill-badge ok', label: 'Óptimo' };
-    if (compat === 'Partial') return { cls: 'pill-badge warn', label: 'Parcial' };
-    return { cls: 'pill-badge err', label: 'Incompatible' };
+    if (compat === 'Optimal') return { cls: 'pill-badge ok', label: t('compat.optimal') };
+    if (compat === 'Partial') return { cls: 'pill-badge warn', label: t('compat.partial') };
+    return { cls: 'pill-badge err', label: t('compat.incompatible') };
   }
 
   async function loadModels() {
@@ -1086,17 +1833,16 @@
         modelPickerEngine.textContent = activeEval.engine || activeEval.entry.engine || 'llama-cpp';
         modelPickerEngine.classList.remove('hidden');
       } else if (models.length > 0) {
-        modelPickerName.textContent = 'Modelo no iniciado';
+        modelPickerName.textContent = t('model.noneStarted');
         modelPickerEngine.classList.add('hidden');
       } else {
-        modelPickerName.textContent = 'Sin modelos (.gguf)';
+        modelPickerName.textContent = t('model.noModels');
         modelPickerEngine.classList.add('hidden');
       }
 
       modelDropdown.innerHTML = '';
       if (models.length === 0) {
-        modelDropdown.innerHTML =
-          '<div class="model-dropdown-empty">No se detectaron archivos <code>*.gguf</code> en <code>models/</code>. Podés usar Búsqueda Documental sin IA.</div>';
+        modelDropdown.innerHTML = '<div class="model-dropdown-empty">' + t('model.emptyHint') + '</div>';
         return;
       }
 
@@ -1130,7 +1876,7 @@
 
         const engBadge = document.createElement('span');
         engBadge.className = 'pill-badge' + (engineMissing ? ' warn' : '');
-        engBadge.textContent = engineName + (engineMissing ? ' · sin binario' : '');
+        engBadge.textContent = engineName + (engineMissing ? t('model.noBinary') : '');
         badges.appendChild(engBadge);
 
         const cBadge = document.createElement('span');
@@ -1144,7 +1890,7 @@
         const sub = document.createElement('div');
         sub.className = 'model-option-sub';
         sub.textContent = engineMissing
-          ? ('Falta binario de ' + engineName + ' en engines/')
+          ? t('model.missingEngine', { engine: engineName })
           : (entry.size_mb + ' MB · ' + plan.backend + ' · -ngl ' + plan.gpu_layers + ' · -c ' + plan.context_size);
 
         opt.appendChild(top);
@@ -1161,7 +1907,7 @@
         modelDropdown.appendChild(opt);
       });
     } catch (_) {
-      modelPickerName.textContent = 'Catálogo no disponible';
+      modelPickerName.textContent = t('model.unavailable');
     }
   }
 
@@ -1169,7 +1915,7 @@
     if (activeAbortController) {
       activeAbortController.abort();
     }
-    modelPickerName.textContent = 'Cambiando modelo...';
+    modelPickerName.textContent = t('model.switching');
 
     try {
       const res = await fetch('/api/models/switch', {
@@ -1204,7 +1950,7 @@
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'status-banner-action';
-      btn.textContent = 'Ir a Búsqueda';
+      btn.textContent = t('sys.goSearch');
       btn.addEventListener('click', function () {
         switchView('search', true);
       });
@@ -1244,19 +1990,15 @@
         hideStatusBanner();
       } else if (data.engine_status && data.engine_status.MissingAssets) {
         hwStatusDot.className = 'status-dot warn';
-        hwStatusLabel.textContent = 'Modo Búsqueda · Sin LLM';
-        showStatusBanner(
-          'warn',
-          'No hay un motor o modelo LLM activo en el medio. La búsqueda documental sin IA está disponible.',
-          true
-        );
+        hwStatusLabel.textContent = t('sys.hwSearchOnly');
+        showStatusBanner('warn', t('sys.bannerMissing'), true);
         if (!initialStatusChecked && !userSelectedView && activeMessages.length === 0) {
           switchView('search', false);
         }
       } else if (data.engine_status && data.engine_status.Error) {
         hwStatusDot.className = 'status-dot err';
-        hwStatusLabel.textContent = 'Motor con error';
-        showStatusBanner('err', 'Error en motor local: ' + data.engine_status.Error, true);
+        hwStatusLabel.textContent = t('sys.hwEngineErr');
+        showStatusBanner('err', data.engine_status.Error, true);
       }
 
       initialStatusChecked = true;
@@ -1265,7 +2007,7 @@
       if (data.kiwix_status && data.kiwix_status.Ready) {
         const count = (data.kiwix_status.Ready.zim_files || []).length;
         segKiwixBtn.classList.remove('hidden');
-        kiwixFilesLabel.textContent = count + ' archivo(s) ZIM locales';
+        kiwixFilesLabel.textContent = t('kiwix.filesCount', { count: count });
       } else {
         segKiwixBtn.classList.add('hidden');
       }
@@ -1273,8 +2015,8 @@
       renderSystemModalData();
     } catch (err) {
       hwStatusDot.className = 'status-dot err';
-      hwStatusLabel.textContent = 'Sin conexión local';
-      showStatusBanner('err', 'No se pudo consultar /api/status: ' + err.message, false);
+      hwStatusLabel.textContent = t('sys.hwOffline');
+      showStatusBanner('err', err.message, false);
     }
   }
 
@@ -1322,21 +2064,21 @@
     const feats = [hw.has_avx2 ? 'AVX2' : null, hw.has_avx512 ? 'AVX-512' : null, hw.has_vulkan ? 'Vulkan' : null]
       .filter(Boolean)
       .join(' · ');
-    document.getElementById('sys-features').textContent = feats || 'Estándar';
+    document.getElementById('sys-features').textContent = feats || t('sys.standard');
     document.getElementById('sys-gpu').textContent = hw.gpus && hw.gpus.length > 0
       ? hw.gpus.map(function (g) { return g.name + ' (' + g.vram_mb + ' MB)'; }).join(', ')
-      : 'Sin GPU dedicada';
+      : t('sys.noGpu');
 
     if (data.engine_status === 'Running') {
-      document.getElementById('sys-engine-status').textContent = 'Activo (127.0.0.1)';
+      document.getElementById('sys-engine-status').textContent = t('sys.engineRunning');
       sysDiagnosticNote.classList.add('hidden');
     } else if (data.engine_status && data.engine_status.MissingAssets) {
       const m = data.engine_status.MissingAssets;
-      document.getElementById('sys-engine-status').textContent = 'Sin activos';
+      document.getElementById('sys-engine-status').textContent = t('sys.engineMissing');
       sysDiagnosticNote.classList.remove('hidden');
-      sysDiagnosticNote.textContent = 'Motor esperado: ' + m.expected_engine + '\nModelo esperado: ' + m.expected_model;
+      sysDiagnosticNote.textContent = m.expected_engine + '\n' + m.expected_model;
     } else if (data.engine_status && data.engine_status.Error) {
-      document.getElementById('sys-engine-status').textContent = 'Error';
+      document.getElementById('sys-engine-status').textContent = t('sys.engineError');
       sysDiagnosticNote.classList.remove('hidden');
       sysDiagnosticNote.textContent = String(data.engine_status.Error);
     }
@@ -1344,26 +2086,53 @@
     document.getElementById('sys-tier').textContent = plan.tier + ' / ' + plan.backend;
     document.getElementById('sys-model').textContent = data.active_model || plan.recommended_model;
     document.getElementById('sys-params').textContent =
-      plan.threads + 'h · -ngl ' + plan.gpu_layers + ' · -c ' + plan.context_size;
+      plan.threads + 't · -ngl ' + plan.gpu_layers + ' · -c ' + plan.context_size;
 
     if (data.rag_status && data.rag_status.Ready) {
       const ver = data.rag_schema_version ? ('v' + data.rag_schema_version) : 'RO';
-      document.getElementById('sys-rag-status').textContent = 'Solo lectura (' + ver + ')';
+      document.getElementById('sys-rag-status').textContent = t('sys.ragRo', { ver: ver });
       document.getElementById('sys-rag-mode').textContent = data.hybrid_search_available
-        ? 'Híbrido RRF + FTS5'
-        : 'Léxico FTS5';
+        ? t('sys.ragHybrid')
+        : t('sys.ragFts');
       document.getElementById('sys-rag-path').textContent = data.rag_status.Ready.db_path;
     } else if (data.rag_status && data.rag_status.MissingDb) {
-      document.getElementById('sys-rag-status').textContent = 'Base ausente';
-      document.getElementById('sys-rag-mode').textContent = 'Sin índice';
+      document.getElementById('sys-rag-status').textContent = t('sys.ragMissing');
+      document.getElementById('sys-rag-mode').textContent = t('sys.ragNoIndex');
       document.getElementById('sys-rag-path').textContent = data.rag_status.MissingDb.expected_db;
     }
 
     if (data.kiwix_status && data.kiwix_status.Ready) {
       document.getElementById('sys-kiwix-status').textContent =
-        (data.kiwix_status.Ready.zim_files || []).length + ' ZIM activos';
+        t('sys.kiwixActive', { count: (data.kiwix_status.Ready.zim_files || []).length });
     } else {
-      document.getElementById('sys-kiwix-status').textContent = 'No configurado';
+      document.getElementById('sys-kiwix-status').textContent = t('sys.kiwixNone');
+    }
+  }
+
+  function renderLanModalFromCache() {
+    if (!lastLanData) return;
+    const info = lastLanData;
+    const enabled = Boolean(info.lan_enabled);
+    lanShareBtn.classList.toggle('hidden', !enabled);
+    openLanFromSysBtn.classList.toggle('hidden', !enabled);
+    if (!enabled) return;
+
+    lanUrlText.textContent = info.url || t('lan.noIp');
+    if (info.qr_svg) {
+      lanQrContainer.innerHTML = info.qr_svg;
+    } else {
+      lanQrContainer.innerHTML = '<div class="search-empty">' + escapeHtml(t('lan.qrLocked')) + '</div>';
+    }
+
+    if (!info.auth_required) {
+      lanPinText.textContent = t('lan.noPin');
+      lanPinNote.textContent = t('lan.noPinNote');
+    } else if (info.pin_hint) {
+      lanPinText.textContent = info.pin_hint;
+      lanPinNote.textContent = t('lan.pinNote');
+    } else {
+      lanPinText.textContent = t('lan.protected');
+      lanPinNote.textContent = t('lan.protectedNote');
     }
   }
 
@@ -1371,32 +2140,8 @@
     try {
       const res = await fetch('/api/lan-info');
       if (!res.ok) return;
-      const info = await res.json();
-      lastLanData = info;
-
-      const enabled = Boolean(info.lan_enabled);
-      lanShareBtn.classList.toggle('hidden', !enabled);
-      openLanFromSysBtn.classList.toggle('hidden', !enabled);
-
-      if (!enabled) return;
-
-      lanUrlText.textContent = info.url || 'IP local no detectada';
-      if (info.qr_svg) {
-        lanQrContainer.innerHTML = info.qr_svg;
-      } else {
-        lanQrContainer.innerHTML = '<div class="search-empty">QR disponible tras desbloquear</div>';
-      }
-
-      if (!info.auth_required) {
-        lanPinText.textContent = 'SIN PIN (--no-auth)';
-        lanPinNote.textContent = 'Acceso abierto en la red local.';
-      } else if (info.pin_hint) {
-        lanPinText.textContent = info.pin_hint;
-        lanPinNote.textContent = 'Compartí este PIN únicamente con dispositivos de confianza en tu red local.';
-      } else {
-        lanPinText.textContent = 'PROTEGIDO';
-        lanPinNote.textContent = 'El PIN de 6 dígitos solo se muestra en la pantalla del equipo anfitrión.';
-      }
+      lastLanData = await res.json();
+      renderLanModalFromCache();
     } catch (_) {
       // Ignorar si no está disponible
     }
@@ -1427,7 +2172,16 @@
   }
 
   function exportCurrentMarkdown() {
-    if (activeMessages.length === 0) return;
+    exportConversationMarkdown(
+      activeMessages,
+      promptProfileSelect.value,
+      useRagCheckbox.checked,
+      null
+    );
+  }
+
+  function exportConversationMarkdown(msgs, profileVal, useRagVal, titleOverride) {
+    if (!Array.isArray(msgs) || msgs.length === 0) return;
     const now = new Date();
     const stampFile =
       now.getFullYear() + padTwo(now.getMonth() + 1) + padTwo(now.getDate()) +
@@ -1436,25 +2190,27 @@
       now.getFullYear() + '-' + padTwo(now.getMonth() + 1) + '-' + padTwo(now.getDate()) +
       ' ' + padTwo(now.getHours()) + ':' + padTwo(now.getMinutes());
 
+    const heading = titleOverride ? ('# ' + titleOverride) : t('export.header');
+    const profileLabel = t('profile.' + (profileVal || promptProfileSelect.value));
     const lines = [
-      '# Conversación Ark',
+      heading,
       '',
-      '- **Fecha:** ' + stampHuman,
-      '- **Modelo:** `' + (modelPickerName.textContent || 'N/D') + '`',
-      '- **Modo:** ' + promptProfileSelect.options[promptProfileSelect.selectedIndex].text,
-      '- **Biblioteca RAG:** ' + (useRagCheckbox.checked ? 'Activa' : 'Desactivada'),
+      '- **' + t('export.date') + ':** ' + stampHuman,
+      '- **' + t('export.model') + ':** `' + (modelPickerName.textContent || 'N/A') + '`',
+      '- **' + t('export.mode') + ':** ' + profileLabel,
+      '- **' + t('export.rag') + ':** ' + (useRagVal ? t('export.on') : t('export.off')),
       '',
       '---',
       ''
     ];
 
-    activeMessages.forEach(function (m, idx) {
-      lines.push('## ' + (idx + 1) + '. ' + (m.role === 'user' ? 'Operador' : 'Ark'));
+    msgs.forEach(function (m, idx) {
+      lines.push('## ' + (idx + 1) + '. ' + (m.role === 'user' ? t('export.user') : 'Ark'));
       lines.push('');
       lines.push(m.content || '');
       lines.push('');
       if (Array.isArray(m.sources) && m.sources.length > 0) {
-        lines.push('**Fuentes consultadas:**');
+        lines.push('**' + t('export.sources') + '**');
         m.sources.forEach(function (s) {
           lines.push('- `' + (s.citation || s.filename) + '` (`' + (s.rel_path || '') + '`)');
         });
@@ -1466,7 +2222,7 @@
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'ark-sesion-' + stampFile + '.md';
+    a.download = 'ark-session-' + stampFile + '.md';
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -1485,7 +2241,7 @@
     sessionDocs.forEach(function (doc) {
       const chip = document.createElement('span');
       chip.className = 'session-doc-chip';
-      chip.textContent = '[Sesión] ' + doc.filename + ' · ' + doc.chunks_count + ' frag.';
+      chip.textContent = t('msg.sessionTag') + doc.filename + ' · ' + doc.chunks_count + ' ch.';
       chip.title =
         doc.filename + ' (' + Math.max(1, Math.round((doc.size_bytes || 0) / 1024)) + ' KiB en RAM · ' +
         doc.total_pages + ' pág.)';
@@ -1671,10 +2427,9 @@
   // Benchmark local offline (USB + RAG)
   async function executeLocalBenchmark() {
     runBenchmarkBtn.disabled = true;
-    const prevLabel = runBenchmarkBtn.textContent;
-    runBenchmarkBtn.textContent = 'Midiendo...';
-    benchUsbDetailEl.textContent = 'Leyendo secuencialmente...';
-    benchRagDetailEl.textContent = 'Ejecutando consultas híbridas...';
+    runBenchmarkBtn.textContent = t('bench.measuring');
+    benchUsbDetailEl.textContent = t('bench.reading');
+    benchRagDetailEl.textContent = t('bench.querying');
 
     try {
       const res = await fetch('/api/benchmark', { method: 'POST' });
@@ -1704,7 +2459,7 @@
       benchUsbDetailEl.textContent = 'Error: ' + err.message;
     } finally {
       runBenchmarkBtn.disabled = false;
-      runBenchmarkBtn.textContent = prevLabel;
+      runBenchmarkBtn.textContent = t('bench.run');
     }
   }
 
@@ -2850,7 +3605,7 @@
       });
       const payload = await res.json().catch(function () { return {}; });
       if (!res.ok) {
-        pinErrorMsg.textContent = payload.error || 'PIN incorrecto.';
+        pinErrorMsg.textContent = payload.error || t('pin.wrong');
         pinErrorMsg.classList.remove('hidden');
         pinInput.select();
         return;
@@ -2866,8 +3621,48 @@
     }
   });
 
+  // Spectre Mode, EN/ES Language Switcher & Zero-Trace Unload Purge
+  spectreToggleBtn.addEventListener('click', function () {
+    setSpectreMode(!spectreMode);
+  });
+
+  spectrePurgeBtn.addEventListener('click', function () {
+    purgeSpectreSession(true);
+  });
+
+  langEnBtn.addEventListener('click', function () {
+    applyLanguage('en', true);
+  });
+
+  langEsBtn.addEventListener('click', function () {
+    applyLanguage('es', true);
+  });
+
+  function handleSpectreUnload() {
+    if (!spectreMode && sessionDocs.length === 0) return;
+    if (spectreMode) {
+      activeMessages = [];
+      activeConversationId = null;
+      promptInput.value = '';
+      if (messagesEl) messagesEl.innerHTML = '';
+    }
+    if (navigator.sendBeacon) {
+      try {
+        navigator.sendBeacon('/api/session/clear', '');
+      } catch (_) {}
+    } else {
+      try {
+        fetch('/api/session/docs', { method: 'DELETE', keepalive: true });
+      } catch (_) {}
+    }
+  }
+
+  window.addEventListener('beforeunload', handleSpectreUnload);
+  window.addEventListener('pagehide', handleSpectreUnload);
+
   // Inicialización
+  loadLanguagePreference();
   loadConversationsFromStorage();
-  renderHistorySidebar();
+  applyLanguage(currentLang, false);
   refreshAll();
 })();

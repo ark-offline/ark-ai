@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Ark USB Builder · Asistente Local</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='112' fill='%230f0f10'/%3E%3Cpath fill='%23f4f4f5' d='M86.3 107.9Q88 88 103.7 100.4L184.3 163.6Q200 176 220 176H292Q312 176 327.7 163.6L408.3 100.4Q424 88 425.7 107.9L438.3 252.1Q440 272 424.9 285.1L271.1 418.9Q256 432 240.9 418.9L87.1 285.1Q72 272 73.7 252.1Z'/%3E%3Ccircle cx='256' cy='400' r='22' fill='%230f0f10'/%3E%3C/svg%3E">
+  <title>Ark USB Builder · Local Wizard</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='112' fill='%230f0f10'/%3E%3Cpath fill='%23f4f4f5' d='M86.3 107.9Q88 88 103.7 100.4L184.3 163.6Q200 176 220 176H292Q312 176 327.7 163.6L408.3 100.4Q424 88 425.7 107.9L438.3 252.1Q440 272 424.9 285.1L271.1 418.9Q256 432 240.9 418.9L87.1 285.1Q72 272 73.7 252.1Z'/%3E%3Cpath fill='%23a1a1aa' d='M82.6 281.2Q72 272 85.6 275.4L186.4 300.6Q200 304 205.6 316.8L250.4 419.2Q256 432 245.4 422.8Z'/%3E%3Cpath fill='%23a1a1aa' d='M429.4 281.2Q440 272 426.4 275.4L325.6 300.6Q312 304 306.4 316.8L261.6 419.2Q256 432 266.6 422.8Z'/%3E%3Ccircle cx='256' cy='400' r='22' fill='%230f0f10'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/assets/styles.css">
 </head>
 <body>
@@ -22,108 +22,114 @@
         </svg>
         <div>
           <span class="brand-title">Ark USB Builder</span>
-          <span class="brand-sub">Asistente local · 0 % red externa</span>
+          <span id="brand-sub" class="brand-sub">Local wizard · 0 % external network</span>
         </div>
       </div>
-      <button id="shutdown-top-btn" class="ghost-btn" type="button">Cerrar asistente</button>
+      <div class="topbar-actions">
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button id="lang-en-btn" class="lang-btn active" type="button">EN</button>
+          <button id="lang-es-btn" class="lang-btn" type="button">ES</button>
+        </div>
+        <button id="shutdown-top-btn" class="ghost-btn" type="button">Close wizard</button>
+      </div>
     </header>
 
     <main class="container">
-      <nav class="stepper" aria-label="Pasos de configuración">
-        <button class="step-pill active" type="button" data-step="1"><span>1</span> Perfil</button>
-        <button class="step-pill" type="button" data-step="2"><span>2</span> Contenido</button>
-        <button class="step-pill" type="button" data-step="3"><span>3</span> Destino USB</button>
-        <button class="step-pill" type="button" data-step="4"><span>4</span> Construir</button>
+      <nav class="stepper" aria-label="Configuration steps">
+        <button class="step-pill active" type="button" data-step="1"><span>1</span> <em class="step-lbl" data-i18n="step.1">Profile</em></button>
+        <button class="step-pill" type="button" data-step="2"><span>2</span> <em class="step-lbl" data-i18n="step.2">Content</em></button>
+        <button class="step-pill" type="button" data-step="3"><span>3</span> <em class="step-lbl" data-i18n="step.3">USB Target</em></button>
+        <button class="step-pill" type="button" data-step="4"><span>4</span> <em class="step-lbl" data-i18n="step.4">Build</em></button>
       </nav>
 
-      <!-- Paso 1: Perfil -->
+      <!-- Step 1: Profile -->
       <section id="step-1" class="step-pane active">
-        <h1>Elegí el perfil de tu unidad Ark</h1>
-        <p class="lead">Cada perfil prepara una estructura limpia y recomienda modelos, documentos, mapas y enciclopedias sin descargas automáticas.</p>
+        <h1 data-i18n="s1.title">Choose your Ark USB profile</h1>
+        <p class="lead" data-i18n="s1.lead">Each profile scaffolds a clean directory layout and suggests models, manuals, maps, and encyclopedias with zero automatic downloads.</p>
         <div id="preset-grid" class="preset-grid"></div>
         <div id="preset-detail" class="card detail-card"></div>
       </section>
 
-      <!-- Paso 2: Contenido -->
+      <!-- Step 2: Content -->
       <section id="step-2" class="step-pane">
-        <h1>Agregá tu contenido local</h1>
-        <p class="lead">Indicá rutas locales de archivos o carpetas (una por línea). También podés soltar archivos sobre cada campo para agregar su nombre como referencia rápida.</p>
+        <h1 data-i18n="s2.title">Add your local content</h1>
+        <p class="lead" data-i18n="s2.lead">Enter local file or folder paths (one per line). You can also drop files onto each box as a quick reference.</p>
 
         <div class="form-stack">
           <label class="field">
-            <span class="field-label">Documentos para indexar (<code>.pdf</code>, <code>.md</code>, <code>.txt</code>)</span>
-            <textarea id="docs-input" rows="3" placeholder="Ej.: C:\Manuales\Salud&#10;C:\Manuales\energia.pdf"></textarea>
+            <span class="field-label" data-i18n="s2.docs">Documents to index (.pdf, .md, .txt)</span>
+            <textarea id="docs-input" rows="3" placeholder="e.g. C:\Manuals\Medical&#10;C:\Manuals\water.pdf"></textarea>
           </label>
 
           <div class="two-col">
             <label class="field">
-              <span class="field-label">Mapas offline (<code>.pmtiles</code> opcional)</span>
-              <textarea id="maps-input" rows="2" placeholder="Ej.: C:\Mapas\region.pmtiles"></textarea>
+              <span class="field-label" data-i18n="s2.maps">Offline maps (.pmtiles optional)</span>
+              <textarea id="maps-input" rows="2" placeholder="e.g. C:\Maps\region.pmtiles"></textarea>
             </label>
             <label class="field">
-              <span class="field-label">Enciclopedias (<code>.zim</code> opcional)</span>
-              <textarea id="zim-input" rows="2" placeholder="Ej.: C:\Zim\wikimed_es.zim"></textarea>
-            </label>
-          </div>
-
-          <div class="two-col">
-            <label class="field">
-              <span class="field-label">Modelo cuantizado (<code>.gguf</code> opcional)</span>
-              <input id="model-input" type="text" placeholder="Ej.: C:\Modelos\modelo-q4_k_m.gguf">
-            </label>
-            <label class="field">
-              <span class="field-label">Motor local (<code>llama-server</code> opcional)</span>
-              <input id="engine-input" type="text" placeholder="Ej.: C:\Motores\llama-server.exe">
+              <span class="field-label" data-i18n="s2.zim">Encyclopedias (.zim optional)</span>
+              <textarea id="zim-input" rows="2" placeholder="e.g. C:\Zim\wikimed_en.zim"></textarea>
             </label>
           </div>
 
           <div class="two-col">
             <label class="field">
-              <span class="field-label">Backend del motor</span>
+              <span class="field-label" data-i18n="s2.model">Quantized model (.gguf optional)</span>
+              <input id="model-input" type="text" placeholder="e.g. C:\Models\model-q4_k_m.gguf">
+            </label>
+            <label class="field">
+              <span class="field-label" data-i18n="s2.engine">Local engine (llama-server optional)</span>
+              <input id="engine-input" type="text" placeholder="e.g. C:\Engines\llama-server.exe">
+            </label>
+          </div>
+
+          <div class="two-col">
+            <label class="field">
+              <span class="field-label" data-i18n="s2.backend">Engine backend</span>
               <select id="backend-select">
-                <option value="cpu-avx2">CPU AVX2 (compatible estándar)</option>
+                <option value="cpu-avx2">CPU AVX2 (standard compatible)</option>
                 <option value="cuda">CUDA (NVIDIA)</option>
                 <option value="vulkan">Vulkan (AMD / Intel)</option>
-                <option value="cpu-generic">CPU Genérico (equipos antiguos)</option>
+                <option value="cpu-generic">CPU Generic (legacy hardware)</option>
                 <option value="bitnet">BitNet</option>
               </select>
             </label>
             <label class="field">
-              <span class="field-label">Binario <code>launcher</code> (autodetectado si está junto al builder)</span>
-              <input id="launcher-input" type="text" placeholder="Ruta completa a launcher o launcher.exe">
+              <span class="field-label" data-i18n="s2.launcher">launcher binary (auto-detected if next to builder)</span>
+              <input id="launcher-input" type="text" placeholder="Full path to launcher or launcher.exe">
             </label>
           </div>
         </div>
       </section>
 
-      <!-- Paso 3: Destino USB -->
+      <!-- Step 3: USB Target -->
       <section id="step-3" class="step-pane">
         <div class="row-between">
           <div>
-            <h1>Seleccioná la unidad USB destino</h1>
-            <p class="lead">Elegí una unidad montada en 1 clic o escribí una carpeta manual.</p>
+            <h1 data-i18n="s3.title">Select target USB drive</h1>
+            <p class="lead" data-i18n="s3.lead">Pick a mounted drive in 1 click or enter a folder path manually.</p>
           </div>
-          <button id="refresh-volumes-btn" class="ghost-btn" type="button">Reescanear</button>
+          <button id="refresh-volumes-btn" class="ghost-btn" type="button" data-i18n="s3.rescan">Rescan</button>
         </div>
 
         <div id="volumes-grid" class="volumes-grid"></div>
 
         <label class="field mt-16">
-          <span class="field-label">Ruta de salida exacta</span>
-          <input id="dest-input" type="text" placeholder="Ej.: E:\ark-ai  o  /media/usb/ark-ai">
+          <span class="field-label" data-i18n="s3.destLabel">Exact output path</span>
+          <input id="dest-input" type="text" placeholder="e.g. E:\ark-ai  or  /media/usb/ark-ai">
         </label>
       </section>
 
-      <!-- Paso 4: Construir y Verificar -->
+      <!-- Step 4: Build and Verify -->
       <section id="step-4" class="step-pane">
-        <h1>Construir y verificar</h1>
-        <p class="lead">Se ejecutará <code>init</code> → copia de contenido → <code>pack</code> → <code>verify</code> en segundo plano generando <code>CHECKSUMS.sha256</code>.</p>
+        <h1 data-i18n="s4.title">Build and verify</h1>
+        <p class="lead" data-i18n="s4.lead">Runs init -> copy content -> pack -> verify in the background and generates CHECKSUMS.sha256.</p>
 
         <div id="summary-bar" class="card summary-bar"></div>
 
         <div class="build-actions">
-          <button id="start-build-btn" class="primary-btn" type="button">Crear USB Ark</button>
-          <button id="close-done-btn" class="ghost-btn hidden" type="button">Cerrar asistente</button>
+          <button id="start-build-btn" class="primary-btn" type="button" data-i18n="s4.create">Create Ark USB</button>
+          <button id="close-done-btn" class="ghost-btn hidden" type="button" data-i18n="common.closeWizard">Close wizard</button>
         </div>
 
         <div id="error-banner" class="banner err hidden" role="alert"></div>
@@ -132,15 +138,15 @@
         <div id="progress-steps" class="progress-steps"></div>
 
         <div class="card log-card">
-          <div class="log-head">Registro en tiempo real</div>
-          <pre id="build-logs" class="log-output">Esperando inicio...</pre>
+          <div class="log-head" data-i18n="s4.logHead">Live build log</div>
+          <pre id="build-logs" class="log-output">Waiting to start...</pre>
         </div>
       </section>
 
       <footer class="nav-footer">
-        <button id="prev-btn" class="ghost-btn" type="button">Atrás</button>
-        <span id="step-counter" class="step-counter">Paso 1 de 4</span>
-        <button id="next-btn" class="primary-btn" type="button">Siguiente</button>
+        <button id="prev-btn" class="ghost-btn" type="button" data-i18n="common.back">Back</button>
+        <span id="step-counter" class="step-counter">Step 1 of 4</span>
+        <button id="next-btn" class="primary-btn" type="button" data-i18n="common.next">Next</button>
       </footer>
     </main>
   </div>

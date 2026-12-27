@@ -1320,7 +1320,7 @@ checksum = "df3b46402a9d5adb4c86a0cf463f42e19994e3ee891101b1841f30a545cb49a9"
 
 [[package]]
 name = "hw-probe"
-version = "1.6.0"
+version = "1.7.1"
 dependencies = [
  "serde",
  "sysinfo",
@@ -1620,7 +1620,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "launcher"
-version = "1.6.0"
+version = "1.7.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -2452,7 +2452,7 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "rag-engine"
-version = "1.6.0"
+version = "1.7.1"
 dependencies = [
  "anyhow",
  "lopdf",
@@ -3065,7 +3065,7 @@ dependencies = [
 
 [[package]]
 name = "tier-selector"
-version = "1.6.0"
+version = "1.7.1"
 dependencies = [
  "hw-probe",
  "serde",
@@ -3390,7 +3390,7 @@ checksum = "daf8dba3b7eb870caf1ddeed7bc9d2a049f3cfdfae7cb521b087cc33ae4c49da"
 
 [[package]]
 name = "usb-builder"
-version = "1.6.0"
+version = "1.7.1"
 dependencies = [
  "anyhow",
  "eframe",

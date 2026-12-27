@@ -45,12 +45,18 @@ pub const STYLES_CSS: &str = include_str!("../assets/styles.css");
 /// Lógica modular del cliente web embebida en el ejecutable.
 pub const APP_JS: &str = include_str!("../assets/app.js");
 
-/// Favicon SVG geométrico minimalista embebido (bóveda/chip `#0b0f14` / `#f1f5f9` / `#06b6d4`).
-pub const FAVICON_SVG: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 32 32\">\
-<rect width=\"32\" height=\"32\" rx=\"6\" fill=\"#0b0f14\"/>\
-<rect x=\"6\" y=\"6\" width=\"20\" height=\"20\" rx=\"3\" fill=\"none\" stroke=\"#06b6d4\" stroke-width=\"2\"/>\
-<path d=\"M16 2v4M16 26v4M2 16h4M26 16h4\" stroke=\"#f1f5f9\" stroke-width=\"2\" stroke-linecap=\"round\"/>\
-<circle cx=\"16\" cy=\"16\" r=\"4\" fill=\"#06b6d4\"/></svg>";
+/// Favicon SVG geométrico del zorro de Ark embebido (`docs/assets/logo.svg`, 0 % red externa).
+pub const FAVICON_SVG: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\">\
+<rect width=\"512\" height=\"512\" rx=\"112\" fill=\"#0f0f10\"/>\
+<path fill=\"#f4f4f5\" d=\"M86.3 107.9Q88 88 103.7 100.4L184.3 163.6Q200 176 220 176H292Q312 176 327.7 163.6L408.3 100.4Q424 88 425.7 107.9L438.3 252.1Q440 272 424.9 285.1L271.1 418.9Q256 432 240.9 418.9L87.1 285.1Q72 272 73.7 252.1Z\"/>\
+<path fill=\"#a1a1aa\" d=\"M82.6 281.2Q72 272 85.6 275.4L186.4 300.6Q200 304 205.6 316.8L250.4 419.2Q256 432 245.4 422.8Z\"/>\
+<path fill=\"#a1a1aa\" d=\"M429.4 281.2Q440 272 426.4 275.4L325.6 300.6Q312 304 306.4 316.8L261.6 419.2Q256 432 266.6 422.8Z\"/>\
+<path fill=\"#0f0f10\" d=\"M153.9 241.4Q148 236 155.6 238.4L204.4 253.6Q212 256 207.6 262.7L200.4 273.3Q196 280 190.1 274.6Z\"/>\
+<path fill=\"#0f0f10\" d=\"M358.1 241.4Q364 236 356.4 238.4L307.6 253.6Q300 256 304.4 262.7L311.6 273.3Q316 280 321.9 274.6Z\"/>\
+<circle cx=\"256\" cy=\"400\" r=\"22\" fill=\"#0f0f10\"/></svg>";
+
+const NO_STORE_CACHE_CONTROL: &str = "no-store, no-cache, must-revalidate";
+const NO_CACHE_PRAGMA: &str = "no-cache";
 
 pub const SESSION_COOKIE_NAME: &str = "ark_session";
 /// Límite máximo seguro (~5 MiB) para `image_data_url` en `POST /api/chat` y `/api/chat/stream`.
@@ -552,8 +558,24 @@ pub fn build_upstream_chat_payload_with_stream(
     })
 }
 
-/// Construye el `Router` de `axum` aplicando el middleware de PIN para Modo Servidor LAN.
+/// Construye el `Router` de `axum` aplicando el middleware de PIN para Modo Servidor LAN
+/// y cabeceras `no-store` estrictas sobre `/api/chat*` y `/api/session/*`.
 pub fn build_router(state: Arc<AppState>) -> Router {
+    let sensitive_routes = Router::new()
+        .route(
+            "/api/session/upload",
+            post(post_session_upload).layer(DefaultBodyLimit::max(SESSION_UPLOAD_BODY_LIMIT_BYTES)),
+        )
+        .route(
+            "/api/session/docs",
+            get(get_session_docs).delete(delete_session_docs),
+        )
+        .route("/api/session/clear", post(delete_session_docs))
+        .route("/api/session/docs/{filename}", get(get_session_doc_file))
+        .route("/api/chat", post(post_chat))
+        .route("/api/chat/stream", post(post_chat_stream))
+        .route_layer(middleware::from_fn(no_store_headers_middleware));
+
     Router::new()
         .route("/", get(serve_index))
         .route("/assets/styles.css", get(serve_styles_css))
@@ -567,15 +589,6 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/models/switch", post(post_engine_switch))
         .route("/api/engine/switch", post(post_engine_switch))
         .route("/api/search", get(get_search))
-        .route(
-            "/api/session/upload",
-            post(post_session_upload).layer(DefaultBodyLimit::max(SESSION_UPLOAD_BODY_LIMIT_BYTES)),
-        )
-        .route(
-            "/api/session/docs",
-            get(get_session_docs).delete(delete_session_docs),
-        )
-        .route("/api/session/docs/{filename}", get(get_session_doc_file))
         .route("/api/benchmark", post(post_benchmark))
         .route("/api/maps", get(get_maps_list))
         .route(
@@ -586,16 +599,33 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/kiwix", get(proxy_kiwix))
         .route("/api/kiwix/", get(proxy_kiwix))
         .route("/api/kiwix/{*path}", get(proxy_kiwix))
-        .route("/api/chat", post(post_chat))
-        .route("/api/chat/stream", post(post_chat_stream))
         .route("/v1/models", get(get_openai_models))
         .route("/v1/chat/completions", post(post_openai_chat_completions))
+        .merge(sensitive_routes)
         .layer(DefaultBodyLimit::max(CHAT_BODY_LIMIT_BYTES))
         .route_layer(middleware::from_fn_with_state(
             Arc::clone(&state),
             lan_pin_auth_middleware,
         ))
         .with_state(state)
+}
+
+fn with_no_store_headers(mut resp: Response) -> Response {
+    let headers = resp.headers_mut();
+    headers.insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static(NO_STORE_CACHE_CONTROL),
+    );
+    headers.insert(
+        header::PRAGMA,
+        header::HeaderValue::from_static(NO_CACHE_PRAGMA),
+    );
+    resp
+}
+
+async fn no_store_headers_middleware(request: Request, next: Next) -> Response {
+    let response = next.run(request).await;
+    with_no_store_headers(response)
 }
 
 fn is_loopback_peer(extensions: &Extensions) -> bool {
@@ -2135,8 +2165,124 @@ mod tests {
             html_lower.contains("rel=\"icon\"") && html_lower.contains("data:image/svg+xml,"),
             "index.html debe incluir el favicon SVG inline 100 % offline"
         );
+        assert!(
+            INDEX_HTML.matches("M86.3 107.9").count() >= 2,
+            "index.html debe usar el logo geométrico del zorro en favicon y estado vacío"
+        );
+        assert!(
+            !INDEX_HTML.contains("M16 5l10 22"),
+            "index.html no debe conservar el ícono anterior de la letra A"
+        );
+        assert!(
+            FAVICON_SVG.contains("M86.3 107.9"),
+            "FAVICON_SVG debe usar el isotipo geométrico del zorro"
+        );
         assert!(html_lower.contains("/assets/styles.css"));
         assert!(html_lower.contains("/assets/app.js"));
+    }
+
+    #[tokio::test]
+    async fn chat_and_session_endpoints_return_no_store_cache_headers() {
+        let (hw, plan) = dummy_hw_and_plan();
+        let fake_root = PathBuf::from("__no_store_headers_test__");
+        let paths = dummy_paths(&fake_root);
+        let supervisor = Arc::new(AsyncMutex::new(EngineSupervisor::spawn_or_degrade(
+            &paths, &plan,
+        )));
+        let kiwix_sup = dummy_kiwix(&paths);
+        let state = Arc::new(
+            AppState::new(
+                hw,
+                paths,
+                supervisor,
+                kiwix_sup,
+                None,
+                RagStatus::MissingDb {
+                    expected_db: "none".to_string(),
+                },
+                default_local_lan_cfg(),
+            )
+            .unwrap(),
+        );
+        let (addr, server_handle) = spawn_test_app(state).await;
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let base = format!("http://{addr}");
+
+        let assert_no_store = |resp: &reqwest::Response, label: &str| {
+            assert_eq!(
+                resp.headers()
+                    .get(reqwest::header::CACHE_CONTROL)
+                    .and_then(|v| v.to_str().ok()),
+                Some("no-store, no-cache, must-revalidate"),
+                "Cache-Control inválido en {label}"
+            );
+            assert_eq!(
+                resp.headers()
+                    .get(reqwest::header::PRAGMA)
+                    .and_then(|v| v.to_str().ok()),
+                Some("no-cache"),
+                "Pragma inválido en {label}"
+            );
+        };
+
+        let r_chat = client
+            .post(format!("{base}/api/chat"))
+            .json(&json!({ "messages": [{ "role": "user", "content": "hi" }] }))
+            .send()
+            .await
+            .unwrap();
+        assert_no_store(&r_chat, "POST /api/chat");
+
+        let r_stream = client
+            .post(format!("{base}/api/chat/stream"))
+            .json(&json!({ "messages": [{ "role": "user", "content": "hi" }] }))
+            .send()
+            .await
+            .unwrap();
+        assert_no_store(&r_stream, "POST /api/chat/stream");
+
+        let r_upload = client
+            .post(format!("{base}/api/session/upload?filename=note.md"))
+            .body("Spectre RAM test.")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r_upload.status(), reqwest::StatusCode::OK);
+        assert_no_store(&r_upload, "POST /api/session/upload");
+
+        let r_list = client
+            .get(format!("{base}/api/session/docs"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r_list.status(), reqwest::StatusCode::OK);
+        assert_no_store(&r_list, "GET /api/session/docs");
+
+        let r_file = client
+            .get(format!("{base}/api/session/docs/note.md"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r_file.status(), reqwest::StatusCode::OK);
+        assert_no_store(&r_file, "GET /api/session/docs/note.md");
+
+        let r_del = client
+            .delete(format!("{base}/api/session/docs"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r_del.status(), reqwest::StatusCode::OK);
+        assert_no_store(&r_del, "DELETE /api/session/docs");
+
+        let r_clear = client
+            .post(format!("{base}/api/session/clear"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r_clear.status(), reqwest::StatusCode::OK);
+        assert_no_store(&r_clear, "POST /api/session/clear");
+
+        server_handle.abort();
     }
 
     #[test]

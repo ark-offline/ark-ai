@@ -16,14 +16,41 @@ use crate::wizard::{
 #[cfg_attr(not(feature = "native-gui"), allow(dead_code))]
 pub const ARK_ICO_BYTES: &[u8] = include_bytes!("../../../docs/assets/ark.ico");
 
+/// Idioma activo en la interfaz nativa de `usb-builder` (`en` por defecto).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(not(feature = "native-gui"), allow(dead_code))]
+pub enum UiLang {
+    #[default]
+    En,
+    Es,
+}
+
+impl UiLang {
+    #[cfg_attr(not(feature = "native-gui"), allow(dead_code))]
+    pub fn pick<'a>(self, en: &'a str, es: &'a str) -> &'a str {
+        match self {
+            Self::En => en,
+            Self::Es => es,
+        }
+    }
+}
+
 /// Backends soportados para `llama-server` / motores portables.
 #[cfg_attr(not(feature = "native-gui"), allow(dead_code))]
-pub const ENGINE_BACKENDS: &[(&str, &str)] = &[
-    ("cpu-avx2", "CPU AVX2 (compatible estándar)"),
-    ("cuda", "CUDA (NVIDIA)"),
-    ("vulkan", "Vulkan (AMD / Intel)"),
-    ("cpu-generic", "CPU Genérico (equipos antiguos)"),
-    ("bitnet", "BitNet"),
+pub const ENGINE_BACKENDS: &[(&str, &str, &str)] = &[
+    (
+        "cpu-avx2",
+        "CPU AVX2 (standard compatible)",
+        "CPU AVX2 (compatible estándar)",
+    ),
+    ("cuda", "CUDA (NVIDIA)", "CUDA (NVIDIA)"),
+    ("vulkan", "Vulkan (AMD / Intel)", "Vulkan (AMD / Intel)"),
+    (
+        "cpu-generic",
+        "CPU Generic (legacy hardware)",
+        "CPU Genérico (equipos antiguos)",
+    ),
+    ("bitnet", "BitNet", "BitNet"),
 ];
 
 /// Pasos del asistente visual en 4 etapas.
@@ -45,12 +72,16 @@ impl WizardStep {
     }
 
     #[cfg_attr(not(feature = "native-gui"), allow(dead_code))]
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Profile => "Perfil",
-            Self::Content => "Contenido",
-            Self::Destination => "Destino USB",
-            Self::Build => "Construir",
+    pub fn label_for(self, lang: UiLang) -> &'static str {
+        match (self, lang) {
+            (Self::Profile, UiLang::En) => "Profile",
+            (Self::Profile, UiLang::Es) => "Perfil",
+            (Self::Content, UiLang::En) => "Content",
+            (Self::Content, UiLang::Es) => "Contenido",
+            (Self::Destination, UiLang::En) => "USB Target",
+            (Self::Destination, UiLang::Es) => "Destino USB",
+            (Self::Build, UiLang::En) => "Build",
+            (Self::Build, UiLang::Es) => "Construir",
         }
     }
 
@@ -78,6 +109,7 @@ impl WizardStep {
 /// Estado puro del asistente nativo (testeable sin servidor gráfico).
 #[cfg_attr(not(feature = "native-gui"), allow(dead_code))]
 pub struct GuiAppState {
+    pub lang: UiLang,
     pub step: WizardStep,
     pub presets: Vec<WizardPresetInfo>,
     pub selected_preset: String,
@@ -122,6 +154,7 @@ impl GuiAppState {
         };
 
         Self {
+            lang: UiLang::En,
             step: WizardStep::Profile,
             presets,
             selected_preset: default_preset,
@@ -138,6 +171,18 @@ impl GuiAppState {
             validation_error: None,
             job: Arc::new(Mutex::new(WizardJobSnapshot::default())),
         }
+    }
+
+    pub fn set_lang(&mut self, lang: UiLang) {
+        self.lang = lang;
+    }
+
+    #[cfg(test)]
+    pub fn toggle_lang(&mut self) {
+        self.lang = match self.lang {
+            UiLang::En => UiLang::Es,
+            UiLang::Es => UiLang::En,
+        };
     }
 
     pub fn go_to_step(&mut self, step: WizardStep) {
@@ -281,22 +326,27 @@ impl GuiAppState {
                 parts.push(format!("{docs_added} doc(s)"));
             }
             if maps_added > 0 {
-                parts.push(format!("{maps_added} mapa(s)"));
+                parts.push(format!(
+                    "{maps_added} {}",
+                    self.lang.pick("map(s)", "mapa(s)")
+                ));
             }
             if zim_added > 0 {
                 parts.push(format!("{zim_added} .zim"));
             }
             if model_set > 0 {
-                parts.push("modelo .gguf".to_string());
+                parts.push(self.lang.pick(".gguf model", "modelo .gguf").to_string());
             }
             if engine_set > 0 {
-                parts.push("motor local".to_string());
+                parts.push(self.lang.pick("local engine", "motor local").to_string());
             }
             if launcher_set > 0 {
                 parts.push("launcher".to_string());
             }
             self.drop_feedback = Some(format!(
-                "Agregado por arrastrar y soltar: {}.",
+                "{}: {}.",
+                self.lang
+                    .pick("Added via drag and drop", "Agregado por arrastrar y soltar"),
                 parts.join(", ")
             ));
             self.validation_error = None;
@@ -327,22 +377,39 @@ impl GuiAppState {
             preset_slug.as_str(),
             "dev" | "survival" | "medical" | "custom"
         ) {
-            return Err(format!(
-                "Perfil inválido `{}`. Elegí dev, survival, medical o custom.",
-                self.selected_preset
-            ));
+            return Err(match self.lang {
+                UiLang::En => format!(
+                    "Invalid profile `{}`. Choose dev, survival, medical, or custom.",
+                    self.selected_preset
+                ),
+                UiLang::Es => format!(
+                    "Perfil inválido `{}`. Elegí dev, survival, medical o custom.",
+                    self.selected_preset
+                ),
+            });
         }
 
         if self.dest_dir.trim().is_empty() {
-            return Err("Indicá primero una unidad o carpeta destino en el paso 3.".to_string());
+            return Err(self
+                .lang
+                .pick(
+                    "Select a target drive or folder in step 3 first.",
+                    "Indicá primero una unidad o carpeta destino en el paso 3.",
+                )
+                .to_string());
         }
 
         let explicit_launcher = self.launcher_path.trim();
         if !explicit_launcher.is_empty() {
             if !Path::new(explicit_launcher).is_file() {
-                return Err(format!(
-                    "El binario `launcher` indicado no existe: `{explicit_launcher}`."
-                ));
+                return Err(match self.lang {
+                    UiLang::En => {
+                        format!("Selected `launcher` binary does not exist: `{explicit_launcher}`.")
+                    }
+                    UiLang::Es => {
+                        format!("El binario `launcher` indicado no existe: `{explicit_launcher}`.")
+                    }
+                });
             }
         } else {
             let valid_sibling = sibling_launcher
@@ -350,31 +417,43 @@ impl GuiAppState {
                 .filter(|s| !s.is_empty())
                 .is_some_and(|s| Path::new(s).is_file());
             if !valid_sibling {
-                return Err(
-                    "No se encontró `launcher` junto a `usb-builder`. Seleccionalo en el paso 2 (Contenido)."
-                        .to_string(),
-                );
+                return Err(self
+                    .lang
+                    .pick(
+                        "`launcher` was not found next to `usb-builder`. Select it in step 2 (Content).",
+                        "No se encontró `launcher` junto a `usb-builder`. Seleccionalo en el paso 2 (Contenido).",
+                    )
+                    .to_string());
             }
         }
 
         let model = self.model_path.trim();
         if !model.is_empty() && !Path::new(model).is_file() {
-            return Err(format!("El modelo `.gguf` no existe: `{model}`."));
+            return Err(match self.lang {
+                UiLang::En => format!("Model `.gguf` file does not exist: `{model}`."),
+                UiLang::Es => format!("El modelo `.gguf` no existe: `{model}`."),
+            });
         }
 
         let engine = self.engine_path.trim();
         if !engine.is_empty() && !Path::new(engine).is_file() {
-            return Err(format!("El binario de motor no existe: `{engine}`."));
+            return Err(match self.lang {
+                UiLang::En => format!("Engine binary does not exist: `{engine}`."),
+                UiLang::Es => format!("El binario de motor no existe: `{engine}`."),
+            });
         }
 
-        for (label, text) in [
-            ("documentos", &self.docs_text),
-            ("mapas", &self.maps_text),
-            ("enciclopedias ZIM", &self.zim_text),
+        for (label_en, label_es, text) in [
+            ("documents", "documentos", &self.docs_text),
+            ("maps", "mapas", &self.maps_text),
+            ("ZIM encyclopedias", "enciclopedias ZIM", &self.zim_text),
         ] {
             for entry in Self::parse_lines(text) {
                 if !Path::new(&entry).exists() {
-                    return Err(format!("Ruta no encontrada en {label}: `{entry}`."));
+                    return Err(match self.lang {
+                        UiLang::En => format!("Path not found in {label_en}: `{entry}`."),
+                        UiLang::Es => format!("Ruta no encontrada en {label_es}: `{entry}`."),
+                    });
                 }
             }
         }
@@ -558,7 +637,9 @@ mod native {
         TextEdit, Vec2,
     };
 
-    use super::{ARK_ICO_BYTES, ENGINE_BACKENDS, GuiAppState, WizardStep, decode_ico_best_rgba};
+    use super::{
+        ARK_ICO_BYTES, ENGINE_BACKENDS, GuiAppState, UiLang, WizardStep, decode_ico_best_rgba,
+    };
     use crate::wizard::{VolumeInfo, WizardJobSnapshot, start_build_job_with_notifier};
 
     const BG_MAIN: Color32 = Color32::from_rgb(0x0f, 0x0f, 0x10);
@@ -648,6 +729,7 @@ mod native {
         }
 
         fn render_topbar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+            let lang = self.state.lang;
             ui.horizontal(|ui| {
                 if let Some(tex) = &self.fox_texture {
                     ui.add(egui::Image::new(tex).fit_to_exact_size(Vec2::splat(30.0)));
@@ -662,16 +744,38 @@ mod native {
                             .color(TEXT_PRIMARY),
                     );
                     ui.label(
-                        RichText::new("Asistente local · 0 % red externa")
-                            .size(11.5)
-                            .color(TEXT_MUTED),
+                        RichText::new(lang.pick(
+                            "Local wizard · 0 % external network",
+                            "Asistente local · 0 % red externa",
+                        ))
+                        .size(11.5)
+                        .color(TEXT_MUTED),
                     );
                 });
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ghost_button(ui, "Cerrar asistente", true).clicked() {
+                    if ghost_button(ui, lang.pick("Close wizard", "Cerrar asistente"), true)
+                        .clicked()
+                    {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }
+                    ui.add_space(6.0);
+                    Frame::none()
+                        .fill(BG_CARD)
+                        .stroke(Stroke::new(1.0_f32, BORDER_STRONG))
+                        .rounding(Rounding::same(CARD_ROUNDING))
+                        .inner_margin(Margin::symmetric(3.0, 2.0))
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            ui.horizontal(|ui| {
+                                if lang_toggle_button(ui, "ES", lang == UiLang::Es).clicked() {
+                                    self.state.set_lang(UiLang::Es);
+                                }
+                                if lang_toggle_button(ui, "EN", lang == UiLang::En).clicked() {
+                                    self.state.set_lang(UiLang::En);
+                                }
+                            });
+                        });
                 });
             });
 
@@ -711,7 +815,7 @@ mod native {
                                     });
                                 ui.add_space(4.0);
                                 ui.label(
-                                    RichText::new(step.label())
+                                    RichText::new(step.label_for(lang))
                                         .size(13.0)
                                         .color(text_color)
                                         .strong(),
@@ -732,39 +836,45 @@ mod native {
         }
 
         fn render_footer(&mut self, ui: &mut egui::Ui) {
+            let lang = self.state.lang;
             ui.horizontal(|ui| {
                 let back_enabled = self.state.step != WizardStep::Profile;
-                if ghost_button(ui, "Atrás", back_enabled).clicked() {
+                if ghost_button(ui, lang.pick("Back", "Atrás"), back_enabled).clicked() {
                     self.state.prev_step();
                 }
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if self.state.step != WizardStep::Build
-                        && primary_button(ui, "Siguiente", true).clicked()
+                        && primary_button(ui, lang.pick("Next", "Siguiente"), true).clicked()
                     {
                         self.state.next_step();
                     }
                     ui.add_space(12.0);
-                    ui.label(
-                        RichText::new(format!("Paso {} de 4", self.state.step.index()))
-                            .size(12.0)
-                            .color(TEXT_DIM),
-                    );
+                    let counter = match lang {
+                        UiLang::En => format!("Step {} of 4", self.state.step.index()),
+                        UiLang::Es => format!("Paso {} de 4", self.state.step.index()),
+                    };
+                    ui.label(RichText::new(counter).size(12.0).color(TEXT_DIM));
                 });
             });
         }
 
         fn render_step_profile(&mut self, ui: &mut egui::Ui) {
+            let lang = self.state.lang;
             ui.label(
-                RichText::new("Elegí el perfil de tu unidad Ark")
-                    .size(21.0)
-                    .strong()
-                    .color(TEXT_PRIMARY),
+                RichText::new(lang.pick(
+                    "Choose your Ark USB profile",
+                    "Elegí el perfil de tu unidad Ark",
+                ))
+                .size(21.0)
+                .strong()
+                .color(TEXT_PRIMARY),
             );
             ui.label(
-                RichText::new(
+                RichText::new(lang.pick(
+                    "Each profile scaffolds a clean directory layout and suggests models, manuals, maps, and encyclopedias with zero automatic downloads.",
                     "Cada perfil prepara una estructura limpia y recomienda modelos, documentos, mapas y enciclopedias sin descargas automáticas.",
-                )
+                ))
                 .size(13.0)
                 .color(TEXT_MUTED),
             );
@@ -783,6 +893,7 @@ mod native {
                         } else {
                             Stroke::new(1.0_f32, BORDER)
                         };
+                        let (title, size) = localized_preset_card(&preset.slug, preset, lang);
 
                         let resp = Frame::none()
                             .fill(fill)
@@ -805,16 +916,12 @@ mod native {
                                             }),
                                     );
                                     ui.label(
-                                        RichText::new(&preset.title)
+                                        RichText::new(title)
                                             .size(14.0)
                                             .strong()
                                             .color(TEXT_PRIMARY),
                                     );
-                                    ui.label(
-                                        RichText::new(&preset.recommended_usb_size)
-                                            .size(11.5)
-                                            .color(TEXT_DIM),
-                                    );
+                                    ui.label(RichText::new(size).size(11.5).color(TEXT_DIM));
                                 });
                             })
                             .response
@@ -836,29 +943,41 @@ mod native {
             }
 
             if let Some(active) = self.state.active_preset().cloned() {
+                let (persona, docs, models, maps, zims) =
+                    localized_preset_details(&active.slug, &active, lang);
                 ui.add_space(4.0);
                 card_frame(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 8.0;
-                    detail_row(ui, "Persona base:", &active.default_persona);
-                    detail_row(ui, "Docs sugeridos:", &active.docs.join(" · "));
-                    detail_row(ui, "Modelos GGUF sugeridos:", &active.models.join(" · "));
-                    detail_row(ui, "Mapas PMTiles:", &active.maps.join(" · "));
-                    detail_row(ui, "Enciclopedias ZIM:", &active.zims.join(" · "));
+                    detail_row(ui, lang.pick("Default persona:", "Persona base:"), &persona);
+                    detail_row(ui, lang.pick("Suggested docs:", "Docs sugeridos:"), &docs);
+                    detail_row(
+                        ui,
+                        lang.pick("Suggested GGUF models:", "Modelos GGUF sugeridos:"),
+                        &models,
+                    );
+                    detail_row(ui, lang.pick("PMTiles maps:", "Mapas PMTiles:"), &maps);
+                    detail_row(
+                        ui,
+                        lang.pick("ZIM encyclopedias:", "Enciclopedias ZIM:"),
+                        &zims,
+                    );
                 });
             }
         }
 
         fn render_step_content(&mut self, ui: &mut egui::Ui) {
+            let lang = self.state.lang;
             ui.label(
-                RichText::new("Agregá tu contenido local")
+                RichText::new(lang.pick("Add your local content", "Agregá tu contenido local"))
                     .size(21.0)
                     .strong()
                     .color(TEXT_PRIMARY),
             );
             ui.label(
-                RichText::new(
+                RichText::new(lang.pick(
+                    "Use Browse buttons or drag and drop files and folders directly onto this window.",
                     "Usá los botones Examinar o arrastrá y soltá archivos y carpetas directamente sobre esta ventana.",
-                )
+                ))
                 .size(13.0)
                 .color(TEXT_MUTED),
             );
@@ -886,26 +1005,42 @@ mod native {
                 ui.add_space(8.0);
             }
 
-            // Documentos (.pdf, .md, .txt)
+            // Documents (.pdf, .md, .txt)
             card_frame(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new("Documentos para indexar (.pdf, .md, .txt)")
-                            .size(13.0)
-                            .color(TEXT_MUTED),
+                        RichText::new(lang.pick(
+                            "Documents to index (.pdf, .md, .txt)",
+                            "Documentos para indexar (.pdf, .md, .txt)",
+                        ))
+                        .size(13.0)
+                        .color(TEXT_MUTED),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ghost_button(ui, "Examinar carpeta...", true).clicked()
+                        if ghost_button(
+                            ui,
+                            lang.pick("Browse folder...", "Examinar carpeta..."),
+                            true,
+                        )
+                        .clicked()
                             && let Some(dir) = rfd::FileDialog::new()
-                                .set_title("Seleccionar carpeta de manuales")
+                                .set_title(lang.pick(
+                                    "Select manuals folder",
+                                    "Seleccionar carpeta de manuales",
+                                ))
                                 .pick_folder()
                         {
                             GuiAppState::append_paths_to_list(&mut self.state.docs_text, &[dir]);
                         }
-                        if ghost_button(ui, "Examinar archivos...", true).clicked()
+                        if ghost_button(
+                            ui,
+                            lang.pick("Browse files...", "Examinar archivos..."),
+                            true,
+                        )
+                        .clicked()
                             && let Some(files) = rfd::FileDialog::new()
-                                .set_title("Seleccionar manuales")
-                                .add_filter("Manuales", &["pdf", "md", "txt"])
+                                .set_title(lang.pick("Select manuals", "Seleccionar manuales"))
+                                .add_filter(lang.pick("Manuals", "Manuales"), &["pdf", "md", "txt"])
                                 .pick_files()
                         {
                             GuiAppState::append_paths_to_list(&mut self.state.docs_text, &files);
@@ -918,26 +1053,36 @@ mod native {
                         .desired_rows(3)
                         .desired_width(f32::INFINITY)
                         .font(egui::TextStyle::Monospace)
-                        .hint_text("Una ruta por línea. Ej.: C:\\Manuales\\Salud"),
+                        .hint_text(lang.pick(
+                            "One path per line. e.g. C:\\Manuals\\Medical",
+                            "Una ruta por línea. Ej.: C:\\Manuales\\Salud",
+                        )),
                 );
             });
 
             ui.add_space(10.0);
             ui.columns(2, |cols| {
-                // Mapas .pmtiles
                 card_frame(&mut cols[0], |ui| {
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new("Mapas (.pmtiles)")
+                            RichText::new(lang.pick("Maps (.pmtiles)", "Mapas (.pmtiles)"))
                                 .size(13.0)
                                 .color(TEXT_MUTED),
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ghost_button(ui, "Examinar...", true).clicked()
-                                && let Some(files) = rfd::FileDialog::new()
-                                    .set_title("Seleccionar mapas PMTiles")
-                                    .add_filter("Mapas PMTiles", &["pmtiles"])
-                                    .pick_files()
+                            if ghost_button(ui, lang.pick("Browse...", "Examinar..."), true)
+                                .clicked()
+                                && let Some(files) =
+                                    rfd::FileDialog::new()
+                                        .set_title(lang.pick(
+                                            "Select PMTiles maps",
+                                            "Seleccionar mapas PMTiles",
+                                        ))
+                                        .add_filter(
+                                            lang.pick("PMTiles maps", "Mapas PMTiles"),
+                                            &["pmtiles"],
+                                        )
+                                        .pick_files()
                             {
                                 GuiAppState::append_paths_to_list(
                                     &mut self.state.maps_text,
@@ -952,24 +1097,36 @@ mod native {
                             .desired_rows(2)
                             .desired_width(f32::INFINITY)
                             .font(egui::TextStyle::Monospace)
-                            .hint_text("Ej.: C:\\Mapas\\region.pmtiles"),
+                            .hint_text(lang.pick(
+                                "e.g. C:\\Maps\\region.pmtiles",
+                                "Ej.: C:\\Mapas\\region.pmtiles",
+                            )),
                     );
                 });
 
-                // Enciclopedias .zim
                 card_frame(&mut cols[1], |ui| {
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new("Enciclopedias (.zim)")
-                                .size(13.0)
-                                .color(TEXT_MUTED),
+                            RichText::new(
+                                lang.pick("Encyclopedias (.zim)", "Enciclopedias (.zim)"),
+                            )
+                            .size(13.0)
+                            .color(TEXT_MUTED),
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ghost_button(ui, "Examinar...", true).clicked()
-                                && let Some(files) = rfd::FileDialog::new()
-                                    .set_title("Seleccionar archivos ZIM")
-                                    .add_filter("Enciclopedias ZIM", &["zim"])
-                                    .pick_files()
+                            if ghost_button(ui, lang.pick("Browse...", "Examinar..."), true)
+                                .clicked()
+                                && let Some(files) =
+                                    rfd::FileDialog::new()
+                                        .set_title(lang.pick(
+                                            "Select ZIM archives",
+                                            "Seleccionar archivos ZIM",
+                                        ))
+                                        .add_filter(
+                                            lang.pick("ZIM encyclopedias", "Enciclopedias ZIM"),
+                                            &["zim"],
+                                        )
+                                        .pick_files()
                             {
                                 GuiAppState::append_paths_to_list(&mut self.state.zim_text, &files);
                             }
@@ -981,26 +1138,33 @@ mod native {
                             .desired_rows(2)
                             .desired_width(f32::INFINITY)
                             .font(egui::TextStyle::Monospace)
-                            .hint_text("Ej.: C:\\Zim\\wikimed_es.zim"),
+                            .hint_text(lang.pick(
+                                "e.g. C:\\Zim\\wikimed_en.zim",
+                                "Ej.: C:\\Zim\\wikimed_es.zim",
+                            )),
                     );
                 });
             });
 
             ui.add_space(10.0);
             ui.columns(2, |cols| {
-                // Modelo .gguf
                 card_frame(&mut cols[0], |ui| {
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new("Modelo cuantizado (.gguf)")
-                                .size(13.0)
-                                .color(TEXT_MUTED),
+                            RichText::new(
+                                lang.pick("Quantized model (.gguf)", "Modelo cuantizado (.gguf)"),
+                            )
+                            .size(13.0)
+                            .color(TEXT_MUTED),
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ghost_button(ui, "Examinar...", true).clicked()
+                            if ghost_button(ui, lang.pick("Browse...", "Examinar..."), true)
+                                .clicked()
                                 && let Some(file) = rfd::FileDialog::new()
-                                    .set_title("Seleccionar modelo GGUF")
-                                    .add_filter("Modelos GGUF", &["gguf"])
+                                    .set_title(
+                                        lang.pick("Select GGUF model", "Seleccionar modelo GGUF"),
+                                    )
+                                    .add_filter(lang.pick("GGUF models", "Modelos GGUF"), &["gguf"])
                                     .pick_file()
                             {
                                 self.state.model_path = file.to_string_lossy().to_string();
@@ -1012,22 +1176,33 @@ mod native {
                         TextEdit::singleline(&mut self.state.model_path)
                             .desired_width(f32::INFINITY)
                             .font(egui::TextStyle::Monospace)
-                            .hint_text("Opcional · modelo-q4_k_m.gguf"),
+                            .hint_text(lang.pick(
+                                "Optional · model-q4_k_m.gguf",
+                                "Opcional · modelo-q4_k_m.gguf",
+                            )),
                     );
                 });
 
-                // Motor llama-server
                 card_frame(&mut cols[1], |ui| {
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new("Motor local (llama-server)")
-                                .size(13.0)
-                                .color(TEXT_MUTED),
+                            RichText::new(
+                                lang.pick(
+                                    "Local engine (llama-server)",
+                                    "Motor local (llama-server)",
+                                ),
+                            )
+                            .size(13.0)
+                            .color(TEXT_MUTED),
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ghost_button(ui, "Examinar...", true).clicked()
+                            if ghost_button(ui, lang.pick("Browse...", "Examinar..."), true)
+                                .clicked()
                                 && let Some(file) = rfd::FileDialog::new()
-                                    .set_title("Seleccionar binario llama-server")
+                                    .set_title(lang.pick(
+                                        "Select llama-server binary",
+                                        "Seleccionar binario llama-server",
+                                    ))
                                     .pick_file()
                             {
                                 self.state.engine_path = file.to_string_lossy().to_string();
@@ -1039,52 +1214,65 @@ mod native {
                         TextEdit::singleline(&mut self.state.engine_path)
                             .desired_width(f32::INFINITY)
                             .font(egui::TextStyle::Monospace)
-                            .hint_text("Opcional · llama-server.exe"),
+                            .hint_text(lang.pick(
+                                "Optional · llama-server.exe",
+                                "Opcional · llama-server.exe",
+                            )),
                     );
                 });
             });
 
             ui.add_space(10.0);
             ui.columns(2, |cols| {
-                // Backend selector
                 card_frame(&mut cols[0], |ui| {
                     ui.label(
-                        RichText::new("Backend del motor")
+                        RichText::new(lang.pick("Engine backend", "Backend del motor"))
                             .size(13.0)
                             .color(TEXT_MUTED),
                     );
                     ui.add_space(6.0);
                     let selected_label = ENGINE_BACKENDS
                         .iter()
-                        .find(|(id, _)| *id == self.state.engine_backend)
-                        .map(|(_, label)| *label)
-                        .unwrap_or("CPU AVX2 (compatible estándar)");
+                        .find(|(id, _, _)| *id == self.state.engine_backend)
+                        .map(|(_, en, es)| lang.pick(en, es))
+                        .unwrap_or_else(|| {
+                            lang.pick(
+                                "CPU AVX2 (standard compatible)",
+                                "CPU AVX2 (compatible estándar)",
+                            )
+                        });
                     egui::ComboBox::from_id_salt("engine_backend_combo")
                         .width(ui.available_width())
                         .selected_text(selected_label)
                         .show_ui(ui, |ui| {
-                            for (id, label) in ENGINE_BACKENDS {
+                            for (id, en, es) in ENGINE_BACKENDS {
                                 ui.selectable_value(
                                     &mut self.state.engine_backend,
                                     (*id).to_string(),
-                                    *label,
+                                    lang.pick(en, es),
                                 );
                             }
                         });
                 });
 
-                // Binario launcher autodetectado
                 card_frame(&mut cols[1], |ui| {
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new("Binario launcher (autodetectado)")
-                                .size(13.0)
-                                .color(TEXT_MUTED),
+                            RichText::new(lang.pick(
+                                "launcher binary (auto-detected)",
+                                "Binario launcher (autodetectado)",
+                            ))
+                            .size(13.0)
+                            .color(TEXT_MUTED),
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ghost_button(ui, "Examinar...", true).clicked()
+                            if ghost_button(ui, lang.pick("Browse...", "Examinar..."), true)
+                                .clicked()
                                 && let Some(file) = rfd::FileDialog::new()
-                                    .set_title("Seleccionar binario launcher")
+                                    .set_title(lang.pick(
+                                        "Select launcher binary",
+                                        "Seleccionar binario launcher",
+                                    ))
                                     .pick_file()
                             {
                                 self.state.launcher_path = file.to_string_lossy().to_string();
@@ -1096,31 +1284,39 @@ mod native {
                         TextEdit::singleline(&mut self.state.launcher_path)
                             .desired_width(f32::INFINITY)
                             .font(egui::TextStyle::Monospace)
-                            .hint_text("Ruta a launcher o launcher.exe"),
+                            .hint_text(lang.pick(
+                                "Path to launcher or launcher.exe",
+                                "Ruta a launcher o launcher.exe",
+                            )),
                     );
                 });
             });
         }
 
         fn render_step_destination(&mut self, ui: &mut egui::Ui) {
+            let lang = self.state.lang;
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.label(
-                        RichText::new("Seleccioná la unidad USB destino")
-                            .size(21.0)
-                            .strong()
-                            .color(TEXT_PRIMARY),
+                        RichText::new(lang.pick(
+                            "Select target USB drive",
+                            "Seleccioná la unidad USB destino",
+                        ))
+                        .size(21.0)
+                        .strong()
+                        .color(TEXT_PRIMARY),
                     );
                     ui.label(
-                        RichText::new(
+                        RichText::new(lang.pick(
+                            "Pick a mounted drive in 1 click or select a folder manually.",
                             "Elegí una unidad montada en 1 clic o seleccioná una carpeta manualmente.",
-                        )
+                        ))
                         .size(13.0)
                         .color(TEXT_MUTED),
                     );
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ghost_button(ui, "Reescanear", true).clicked() {
+                    if ghost_button(ui, lang.pick("Rescan", "Reescanear"), true).clicked() {
                         self.state.rescan_volumes();
                     }
                 });
@@ -1130,9 +1326,10 @@ mod native {
             if self.state.volumes.is_empty() {
                 card_frame(ui, |ui| {
                     ui.label(
-                        RichText::new(
+                        RichText::new(lang.pick(
+                            "No removable drives were detected automatically. Enter or browse a manual folder below.",
                             "No se detectaron unidades extraíbles automáticamente. Ingresá o elegí una carpeta manual abajo.",
-                        )
+                        ))
                         .size(13.0)
                         .color(TEXT_MUTED),
                     );
@@ -1153,9 +1350,9 @@ mod native {
                                 Stroke::new(1.0_f32, BORDER)
                             };
                             let badge = if vol.is_system {
-                                ("Sistema", TEXT_DIM)
+                                (lang.pick("System", "Sistema"), TEXT_DIM)
                             } else {
-                                ("Unidad detectada", OK_GREEN)
+                                (lang.pick("Detected drive", "Unidad detectada"), OK_GREEN)
                             };
 
                             let resp = Frame::none()
@@ -1209,7 +1406,7 @@ mod native {
             ui.add_space(10.0);
             card_frame(ui, |ui| {
                 ui.label(
-                    RichText::new("Ruta de salida exacta")
+                    RichText::new(lang.pick("Exact output path", "Ruta de salida exacta"))
                         .size(13.0)
                         .color(TEXT_MUTED),
                 );
@@ -1220,11 +1417,22 @@ mod native {
                         [input_width, 34.0],
                         TextEdit::singleline(&mut self.state.dest_dir)
                             .font(egui::TextStyle::Monospace)
-                            .hint_text("Ej.: E:\\ark-ai  o  /media/usb/ark-ai"),
+                            .hint_text(lang.pick(
+                                "e.g. E:\\ark-ai  or  /media/usb/ark-ai",
+                                "Ej.: E:\\ark-ai  o  /media/usb/ark-ai",
+                            )),
                     );
-                    if ghost_button(ui, "Examinar carpeta...", true).clicked()
+                    if ghost_button(
+                        ui,
+                        lang.pick("Browse folder...", "Examinar carpeta..."),
+                        true,
+                    )
+                    .clicked()
                         && let Some(dir) = rfd::FileDialog::new()
-                            .set_title("Seleccionar carpeta destino del USB Ark")
+                            .set_title(lang.pick(
+                                "Select Ark USB destination folder",
+                                "Seleccionar carpeta destino del USB Ark",
+                            ))
                             .pick_folder()
                     {
                         self.state.dest_dir = dir.to_string_lossy().to_string();
@@ -1235,16 +1443,18 @@ mod native {
         }
 
         fn render_step_build(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+            let lang = self.state.lang;
             ui.label(
-                RichText::new("Construir y verificar")
+                RichText::new(lang.pick("Build and verify", "Construir y verificar"))
                     .size(21.0)
                     .strong()
                     .color(TEXT_PRIMARY),
             );
             ui.label(
-                RichText::new(
-                    "Se ejecutará init → copia de contenido → pack → verify en segundo plano generando CHECKSUMS.sha256.",
-                )
+                RichText::new(lang.pick(
+                    "Runs init -> copy content -> pack -> verify in the background and generates CHECKSUMS.sha256.",
+                    "Se ejecutará init -> copia de contenido -> pack -> verify en segundo plano generando CHECKSUMS.sha256.",
+                ))
                 .size(13.0)
                 .color(TEXT_MUTED),
             );
@@ -1253,47 +1463,62 @@ mod native {
             let snap: WizardJobSnapshot = self.state.job_snapshot();
             let is_running = snap.state == "running";
 
-            // Barra resumen
+            // Summary bar
             card_frame(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 18.0;
-                    summary_chip(ui, "Perfil:", &self.state.selected_preset);
                     summary_chip(
                         ui,
-                        "Archivos:",
+                        lang.pick("Profile:", "Perfil:"),
+                        &self.state.selected_preset,
+                    );
+                    summary_chip(
+                        ui,
+                        lang.pick("Files:", "Archivos:"),
                         &self.state.total_content_items().to_string(),
                     );
                     let dest_display = if self.state.dest_dir.trim().is_empty() {
-                        "(sin definir)"
+                        lang.pick("(unset)", "(sin definir)")
                     } else {
                         self.state.dest_dir.trim()
                     };
-                    summary_chip(ui, "Destino:", dest_display);
+                    summary_chip(ui, lang.pick("Target:", "Destino:"), dest_display);
                 });
             });
 
             ui.add_space(12.0);
             ui.horizontal(|ui| {
-                if primary_button(ui, "Crear USB Ark", !is_running).clicked() {
+                if primary_button(
+                    ui,
+                    lang.pick("Create Ark USB", "Crear USB Ark"),
+                    !is_running,
+                )
+                .clicked()
+                {
                     self.start_build(ctx.clone());
                 }
                 if is_running {
                     ui.add_space(8.0);
                     ui.spinner();
                     ui.label(
-                        RichText::new("Construyendo y verificando SHA-256...")
-                            .size(12.5)
-                            .color(TEXT_MUTED),
+                        RichText::new(lang.pick(
+                            "Building and verifying SHA-256...",
+                            "Construyendo y verificando SHA-256...",
+                        ))
+                        .size(12.5)
+                        .color(TEXT_MUTED),
                     );
                 } else if snap.state == "done" {
                     ui.add_space(8.0);
-                    if ghost_button(ui, "Cerrar asistente", true).clicked() {
+                    if ghost_button(ui, lang.pick("Close wizard", "Cerrar asistente"), true)
+                        .clicked()
+                    {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }
                 }
             });
 
-            // Banners de error / éxito
+            // Error / success banners
             if let Some(err) = self
                 .state
                 .validation_error
@@ -1314,6 +1539,14 @@ mod native {
                 ui.add_space(10.0);
                 let verified = snap.verified_files.unwrap_or(0);
                 let checksums = snap.checksums_path.as_deref().unwrap_or("");
+                let msg = match lang {
+                    UiLang::En => format!(
+                        "USB created and verified: {verified} file(s) intact in CHECKSUMS.sha256 ({checksums})."
+                    ),
+                    UiLang::Es => format!(
+                        "USB creado y verificado: {verified} archivo(s) íntegros en CHECKSUMS.sha256 ({checksums})."
+                    ),
+                };
                 Frame::none()
                     .fill(OK_BG)
                     .stroke(Stroke::new(1.0_f32, OK_GREEN.linear_multiply(0.45)))
@@ -1321,19 +1554,14 @@ mod native {
                     .inner_margin(Margin::symmetric(14.0, 10.0))
                     .show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
-                        ui.label(
-                            RichText::new(format!(
-                                "USB creado y verificado: {verified} archivo(s) íntegros en CHECKSUMS.sha256 ({checksums})."
-                            ))
-                            .size(12.5)
-                            .color(OK_GREEN),
-                        );
+                        ui.label(RichText::new(msg).size(12.5).color(OK_GREEN));
                     });
             }
 
-            // 4 filas de estado en vivo
+            // 4 live status rows
             ui.add_space(12.0);
             for step in &snap.steps {
+                let label = localized_job_step_label(&step.id, &step.label, lang);
                 Frame::none()
                     .fill(BG_CARD)
                     .stroke(Stroke::new(1.0_f32, BORDER))
@@ -1341,7 +1569,7 @@ mod native {
                     .inner_margin(Margin::symmetric(14.0, 10.0))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(&step.label).size(13.0).color(TEXT_PRIMARY));
+                            ui.label(RichText::new(label).size(13.0).color(TEXT_PRIMARY));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 let status_color = match step.status.as_str() {
                                     "done" => OK_GREEN,
@@ -1349,8 +1577,14 @@ mod native {
                                     "running" => TEXT_PRIMARY,
                                     _ => TEXT_DIM,
                                 };
+                                let detail =
+                                    if step.status == "pending" && step.detail == "Pendiente" {
+                                        lang.pick("Pending", "Pendiente")
+                                    } else {
+                                        step.detail.as_str()
+                                    };
                                 ui.label(
-                                    RichText::new(&step.detail)
+                                    RichText::new(detail)
                                         .size(12.0)
                                         .monospace()
                                         .color(status_color),
@@ -1364,17 +1598,18 @@ mod native {
                 ui.add_space(6.0);
             }
 
-            // Cuadro de registro en tiempo real con scroll automático
+            // Live log box with auto-scroll
             ui.add_space(6.0);
             card_frame(ui, |ui| {
                 ui.label(
-                    RichText::new("REGISTRO EN TIEMPO REAL")
+                    RichText::new(lang.pick("LIVE BUILD LOG", "REGISTRO EN TIEMPO REAL"))
                         .size(10.5)
                         .color(TEXT_DIM),
                 );
                 ui.add_space(6.0);
                 let log_text = if snap.logs.is_empty() {
-                    "Esperando inicio...".to_string()
+                    lang.pick("Waiting to start...", "Esperando inicio...")
+                        .to_string()
                 } else {
                     snap.logs.join("\n")
                 };
@@ -1475,7 +1710,10 @@ mod native {
                 painter.text(
                     rect.center(),
                     egui::Align2::CENTER_CENTER,
-                    "Soltá archivos o carpetas para agregarlos a tu USB Ark",
+                    self.state.lang.pick(
+                        "Drop files or folders to add them to your Ark USB",
+                        "Soltá archivos o carpetas para agregarlos a tu USB Ark",
+                    ),
                     egui::FontId::proportional(18.0),
                     TEXT_PRIMARY,
                 );
@@ -1570,6 +1808,117 @@ mod native {
                 .rounding(Rounding::same(CARD_ROUNDING))
                 .min_size(Vec2::new(0.0, 32.0)),
         )
+    }
+
+    fn lang_toggle_button(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Response {
+        let bg = if active {
+            BG_ELEVATED
+        } else {
+            Color32::TRANSPARENT
+        };
+        let fg = if active { TEXT_PRIMARY } else { TEXT_DIM };
+        ui.add(
+            egui::Button::new(RichText::new(label).size(11.5).strong().color(fg))
+                .fill(bg)
+                .stroke(Stroke::NONE)
+                .rounding(Rounding::same(6.0))
+                .min_size(Vec2::new(32.0, 24.0)),
+        )
+    }
+
+    fn localized_preset_card<'a>(
+        slug: &str,
+        preset: &'a crate::wizard::WizardPresetInfo,
+        lang: UiLang,
+    ) -> (&'a str, &'a str) {
+        if lang == UiLang::Es {
+            return (&preset.title, &preset.recommended_usb_size);
+        }
+        match slug {
+            "dev" => (
+                "Air-Gapped Dev, Engineering & Systems",
+                "32 GB - 64 GB (USB 3.1 / external SSD)",
+            ),
+            "survival" => (
+                "Civil Resilience, Field & Offline Comms",
+                "32 GB - 64 GB (rugged USB with optional RO switch)",
+            ),
+            "medical" => (
+                "Triage, First Aid & Rural Medical Reference",
+                "32 GB - 64 GB (USB 3.0+ verified with SHA-256)",
+            ),
+            "custom" => (
+                "Custom Configuration",
+                "Depends on selected content (16 GB - 128 GB)",
+            ),
+            _ => (&preset.title, &preset.recommended_usb_size),
+        }
+    }
+
+    fn localized_preset_details(
+        slug: &str,
+        preset: &crate::wizard::WizardPresetInfo,
+        lang: UiLang,
+    ) -> (String, String, String, String, String) {
+        if lang == UiLang::Es {
+            return (
+                preset.default_persona.clone(),
+                preset.docs.join(" · "),
+                preset.models.join(" · "),
+                preset.maps.join(" · "),
+                preset.zims.join(" · "),
+            );
+        }
+        match slug {
+            "dev" => (
+                "code_engineer (Technical & Code) + local /v1 API for IDEs".to_string(),
+                "Rust, C, Python, POSIX Shell & PowerShell refs · TCP/IP RFCs · Linux/Windows runbooks".to_string(),
+                "llama-3.1-8b-instruct-abliterated-q4_k_m.gguf · glm-4.7-flash-heretic · nemotron-3.5-bolt".to_string(),
+                "world-overview.pmtiles (lightweight global basemap z0-z8)".to_string(),
+                "archwiki_en_all_maxi.zim · debian_en_all.zim · stackoverflow.zim".to_string(),
+            ),
+            "survival" => (
+                "strict_rag (Documental RAG with [File.pdf - p. X] citations)".to_string(),
+                "Water purification & solar disinfection · Off-grid solar 12V/24V · VHF/UHF/HF radio & UTM maps".to_string(),
+                "qwen3.8-flash-next-sc117-q4_k_m.gguf (strata) · nemotron-3.5-bolt · qwen3-vl-8b + mmproj".to_string(),
+                "region-topo.pmtiles (OpenStreetMap PMTiles v3 z0-z15)".to_string(),
+                "wikipedia_en_all_nopic.zim · wikibooks_en_all_maxi.zim · ifixit.zim".to_string(),
+            ),
+            "medical" => (
+                "field_medical (Clinical lookup with strict citations and diagnostic limits)".to_string(),
+                "Primary care, triage & prehospital trauma PDFs · WHO essential medicines · Hygiene & sanitation".to_string(),
+                "llama-3.1-8b-instruct-abliterated-q4_k_m.gguf · qwen3-vl-8b + mmproj · nemotron-3.5-bolt".to_string(),
+                "regional-health.pmtiles (roads, hospitals, clinics & helipads)".to_string(),
+                "wikipedia_en_medicine_maxi.zim (WikiMed)".to_string(),
+            ),
+            "custom" => (
+                "Configurable in launcher (RAG, Code, Medical or Free)".to_string(),
+                "Pick your own .pdf, .md, and .txt files or folders in the next step.".to_string(),
+                "Optional: select any compatible .gguf model and llama-server binary.".to_string(),
+                "Optional: include one or more regional .pmtiles v3 maps.".to_string(),
+                "Optional: include .zim encyclopedias for kiwix-serve.".to_string(),
+            ),
+            _ => (
+                preset.default_persona.clone(),
+                preset.docs.join(" · "),
+                preset.models.join(" · "),
+                preset.maps.join(" · "),
+                preset.zims.join(" · "),
+            ),
+        }
+    }
+
+    fn localized_job_step_label<'a>(id: &str, fallback: &'a str, lang: UiLang) -> &'a str {
+        if lang == UiLang::Es {
+            return fallback;
+        }
+        match id {
+            "init" => "Prepare structure (init)",
+            "content" => "Copy selected content",
+            "pack" => "Package and index (pack)",
+            "verify" => "Verify SHA-256 integrity (verify)",
+            _ => fallback,
+        }
     }
 
     fn detail_row(ui: &mut egui::Ui, title: &str, value: &str) {
@@ -1839,5 +2188,29 @@ mod tests {
         assert!(repaints.load(Ordering::SeqCst) >= 4);
         assert!(out_dir.join(CHECKSUMS_FILENAME).is_file());
         assert!(run_verify(&out_dir).is_ok());
+    }
+
+    #[test]
+    fn default_language_is_english_and_switches_between_en_and_es() {
+        let mut state = GuiAppState::new_with_data(list_wizard_presets(), Vec::new(), None);
+        assert_eq!(state.lang, UiLang::En);
+        assert_eq!(
+            WizardStep::ALL.map(|s| s.label_for(state.lang)),
+            ["Profile", "Content", "USB Target", "Build"]
+        );
+
+        state.toggle_lang();
+        assert_eq!(state.lang, UiLang::Es);
+        assert_eq!(
+            WizardStep::ALL.map(|s| s.label_for(state.lang)),
+            ["Perfil", "Contenido", "Destino USB", "Construir"]
+        );
+
+        state.set_lang(UiLang::En);
+        assert_eq!(state.lang, UiLang::En);
+        assert!(
+            !include_str!("gui.rs").contains('\u{2192}'),
+            "gui.rs must use ASCII '->' instead of Unicode right arrow U+2192"
+        );
     }
 }

@@ -2018,3 +2018,267 @@ button, input, select, textarea {
     padding: 16px 14px 12px;
   }
 }
+
+/* v1.7.1: Unified Fox Logo, Spectre Mode, EN/ES Switcher & Modern Chat Actions */
+.welcome-mark {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: transparent;
+  border: 1px solid var(--border);
+  overflow: hidden;
+  padding: 0;
+}
+
+.spectre-btn {
+  gap: 7px;
+}
+
+.spectre-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+  flex-shrink: 0;
+  transition: background 150ms var(--ease), box-shadow 150ms var(--ease);
+}
+
+.spectre-btn.active {
+  background: rgba(167, 139, 250, 0.14);
+  border-color: rgba(167, 139, 250, 0.45);
+  color: #e9d5ff;
+}
+
+.spectre-btn.active .spectre-dot {
+  background: #c4b5fd;
+  box-shadow: 0 0 8px rgba(196, 181, 253, 0.7);
+}
+
+.spectre-purge-btn {
+  border-color: rgba(248, 113, 113, 0.35);
+  color: var(--err);
+}
+
+.spectre-purge-btn:hover {
+  background: var(--err-bg);
+  border-color: rgba(248, 113, 113, 0.55);
+  color: #fecaca;
+}
+
+.spectre-banner {
+  margin-bottom: 14px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(167, 139, 250, 0.3);
+  background: rgba(167, 139, 250, 0.08);
+  color: #ddd6fe;
+  font-size: 0.79rem;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.spectre-sidebar-notice {
+  padding: 12px 10px;
+  border-radius: 10px;
+  border: 1px dashed rgba(167, 139, 250, 0.32);
+  background: rgba(167, 139, 250, 0.05);
+  color: #c4b5fd;
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.app-shell.spectre-active .composer-shell {
+  border-color: rgba(167, 139, 250, 0.32);
+}
+
+.lang-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  height: 32px;
+  flex-shrink: 0;
+}
+
+.lang-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background 140ms var(--ease), color 140ms var(--ease);
+}
+
+.lang-btn:hover {
+  color: var(--text-primary);
+}
+
+.lang-btn.active {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+/* Message actions (Copy, Edit, Regenerate) */
+.msg-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  opacity: 0.72;
+  transition: opacity 140ms var(--ease);
+}
+
+.msg-row:hover .msg-actions,
+.msg-actions:focus-within {
+  opacity: 1;
+}
+
+.msg-row.user .msg-actions {
+  justify-content: flex-end;
+}
+
+.msg-action-btn {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-tertiary);
+  border-radius: 7px;
+  padding: 3px 8px;
+  font-size: 0.73rem;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: background 140ms var(--ease), border-color 140ms var(--ease), color 140ms var(--ease);
+}
+
+.msg-action-btn:hover:not(:disabled) {
+  background: var(--bg-surface);
+  border-color: var(--border);
+  color: var(--text-primary);
+}
+
+.msg-action-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.msg-edit-box {
+  width: min(100%, 620px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+}
+
+.msg-edit-textarea {
+  width: 100%;
+  min-height: 70px;
+  resize: vertical;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 0.92rem;
+  line-height: 1.5;
+}
+
+.msg-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.msg-edit-save-btn {
+  border: none;
+  border-radius: 8px;
+  padding: 5px 12px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  background: var(--accent);
+  color: var(--accent-ink);
+  cursor: pointer;
+}
+
+.msg-edit-cancel-btn {
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 0.78rem;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.msg-edit-cancel-btn:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+/* Sidebar conversation management (Rename, Export, Delete) */
+.history-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+}
+
+.history-icon-btn {
+  opacity: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-tertiary);
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  font-size: 0.78rem;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity 140ms var(--ease), color 140ms var(--ease), background 140ms var(--ease);
+}
+
+.history-item:hover .history-icon-btn,
+.history-item.active .history-icon-btn,
+.history-item:focus-within .history-icon-btn {
+  opacity: 1;
+}
+
+.history-icon-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.history-rename-input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 7px;
+  border-radius: 7px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-size: 0.82rem;
+  outline: none;
+}
+
+@media (max-width: 820px) {
+  .topbar-right {
+    gap: 4px;
+  }
+  .topbar-btn {
+    padding: 0 8px;
+    font-size: 0.74rem;
+  }
+}
